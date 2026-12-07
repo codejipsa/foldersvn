@@ -1,0 +1,5 @@
+/target
+/gui/target
+*.log
+/_smoke
+/dist

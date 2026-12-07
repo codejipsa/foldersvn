@@ -1,0 +1,42 @@
+[package]
+name = "foldersvn"
+version = "0.1.0"
+edition = "2024"
+description = "폴더 자동 백업·복구 (CLI + 핵심 라이브러리)"
+license = "Apache-2.0"
+
+[lib]
+name = "foldersvn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "foldersvn-cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+dirs = "5"
+flate2 = "1"
+hex = "0.4"
+notify = "6.1"
+notify-debouncer-mini = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+similar = "2.6"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+
+[workspace]
+members = ["gui"]

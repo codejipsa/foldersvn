@@ -1,0 +1,903 @@
+<!doctype html>
+<!-- Copyright 2026 코드집사 (codejipsa)
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>FolderSVN</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <header class="sidebar-head">
+        <h1>프로젝트</h1>
+        <button id="btn-add" class="primary">+ 추가</button>
+      </header>
+      <nav class="sidebar-nav">
+        <button id="nav-home" class="nav-item active" type="button">
+          <span class="nav-icon">■</span>
+          <span class="nav-label">홈 / 달력</span>
+        </button>
+      </nav>
+      <ul id="project-list" class="project-list"></ul>
+      <footer class="sidebar-foot">
+        <button id="btn-settings" class="ghost settings-btn" type="button" title="중앙 저장소 등 전역 설정">⚙ 설정</button>
+        <button id="btn-refresh" class="ghost">새로고침</button>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <section id="calendar-view">
+        <header class="cal-head">
+          <div class="cal-month-nav">
+            <button id="cal-prev" class="ghost-sm" type="button">← 이전 달</button>
+            <h2 id="cal-title">—</h2>
+            <button id="cal-next" class="ghost-sm" type="button">다음 달 →</button>
+          </div>
+          <button id="cal-today" class="ghost-sm" type="button">오늘</button>
+        </header>
+
+        <div class="cal-grid-wrap">
+          <div class="cal-weekdays">
+            <div class="cal-weekday">일</div>
+            <div class="cal-weekday">월</div>
+            <div class="cal-weekday">화</div>
+            <div class="cal-weekday">수</div>
+            <div class="cal-weekday">목</div>
+            <div class="cal-weekday">금</div>
+            <div class="cal-weekday">토</div>
+          </div>
+          <div id="cal-grid" class="cal-grid"></div>
+        </div>
+
+        <details id="day-detail" class="day-detail day-detail-collapsible">
+          <summary class="day-detail-summary">
+            <span class="day-detail-caret"></span>
+            <h3 id="day-detail-title" class="day-detail-title">—</h3>
+          </summary>
+          <div id="day-detail-body" class="day-detail-body">
+            <p class="muted">날짜를 선택하세요.</p>
+          </div>
+        </details>
+      </section>
+
+      <section id="project-view" class="hidden">
+        <div class="project-topbar">
+          <button id="btn-back-home" class="back-home-btn" type="button">← 홈</button>
+        </div>
+        <div id="proj-orphan-banner" class="orphan-banner hidden">
+          <div class="orphan-banner-text">
+            <strong>보관소를 찾을 수 없어 자동 백업이 중지됐습니다.</strong>
+            <div class="backup-error">보관소를 옮겼다면 새 위치를 선택하세요. 기존 이력을 이어서 사용합니다.</div>
+          </div>
+          <button id="btn-find-store" class="primary" type="button">보관소 찾기</button>
+        </div>
+        <div id="proj-backup-banner" class="orphan-banner hidden" role="alert">
+          <div class="orphan-banner-text">
+            <strong>백업하지 못했습니다. 성공할 때까지 자동으로 다시 시도합니다.</strong>
+            <div id="proj-backup-error" class="backup-error"></div>
+          </div>
+        </div>
+        <div id="proj-restore-banner" class="orphan-banner hidden" role="alert">
+          <div class="orphan-banner-text">
+            <strong>롤백이 끝나지 않았습니다.</strong>
+            <div id="proj-restore-detail" class="backup-error"></div>
+          </div>
+          <button id="btn-restore-cancel" class="ghost-sm" type="button">롤백 전으로</button>
+          <button id="btn-restore-resume" class="primary" type="button">이어서 롤백</button>
+        </div>
+        <div id="proj-baseline-banner" class="orphan-banner baseline-banner hidden">
+          <div class="orphan-banner-text">
+            <strong>확정 전 · 자동 백업 꺼짐</strong>
+            <div class="backup-error">첫 스냅샷에서 불필요한 파일을 정리하고 확정하면 자동 백업이 시작됩니다. 그전까지 바뀐 내용은 자동으로 저장되지 않습니다.</div>
+          </div>
+          <button id="btn-baseline" class="primary" type="button">정리하고 최초 확정</button>
+        </div>
+        <header class="project-head">
+          <div class="project-head-left">
+            <div class="project-head-title">
+              <h2 id="proj-name"></h2>
+              <span id="proj-dday" class="dday-badge dday-none">미설정</span>
+            </div>
+            <p id="proj-path" class="muted"></p>
+            <p id="proj-range" class="proj-range muted hidden"></p>
+            <p id="proj-pending" class="pending hidden"></p>
+          </div>
+          <div class="actions">
+            <button id="btn-undo-restore" class="ghost-sm" type="button" disabled title="되돌리기">⟲ 되돌리기</button>
+            <button id="btn-redo-restore" class="ghost-sm" type="button" disabled title="다시하기">⟳ 다시하기</button>
+            <button id="btn-set-dates" class="ghost-sm" type="button">일정 설정</button>
+            <button id="btn-scope" class="ghost-sm hidden" type="button">백업 제외</button>
+            <button id="btn-storage" class="ghost-sm" type="button">용량 관리</button>
+            <button id="btn-snap" class="primary">수동 스냅샷</button>
+            <button id="btn-unregister" class="danger">등록 해제</button>
+          </div>
+        </header>
+
+        <nav class="proj-tabs" role="tablist" aria-label="프로젝트 보기">
+          <button id="tab-calendar" class="proj-tab active" type="button" role="tab" aria-selected="true">달력</button>
+          <button id="tab-history" class="proj-tab" type="button" role="tab" aria-selected="false">회차<span id="tab-history-count" class="tab-count"></span></button>
+        </nav>
+
+        <section id="project-calendar-view" class="proj-cal">
+          <header class="cal-head">
+            <div class="cal-month-nav">
+              <button id="proj-cal-prev" class="ghost-sm" type="button">← 이전 달</button>
+              <h2 id="proj-cal-title">—</h2>
+              <button id="proj-cal-next" class="ghost-sm" type="button">다음 달 →</button>
+            </div>
+            <div class="cal-head-actions">
+              <button id="proj-cal-collect" class="ghost-sm" type="button" title="회차나 메모가 있는 날짜만 모아 봅니다">모아보기</button>
+              <button id="proj-cal-today" class="ghost-sm" type="button">오늘</button>
+            </div>
+          </header>
+
+          <div id="proj-collect" class="proj-collect hidden" aria-live="polite"></div>
+
+          <div class="cal-grid-wrap">
+            <div class="cal-weekdays">
+              <div class="cal-weekday">일</div>
+              <div class="cal-weekday">월</div>
+              <div class="cal-weekday">화</div>
+              <div class="cal-weekday">수</div>
+              <div class="cal-weekday">목</div>
+              <div class="cal-weekday">금</div>
+              <div class="cal-weekday">토</div>
+            </div>
+            <div id="proj-cal-grid" class="cal-grid"></div>
+          </div>
+
+          <div class="proj-cal-split">
+            <section class="proj-cal-pane">
+              <h3 id="proj-day-title" class="day-detail-title">—</h3>
+              <div id="proj-day-body" class="day-detail-body">
+                <p class="muted">날짜를 선택하세요.</p>
+              </div>
+            </section>
+
+            <section class="proj-cal-pane">
+              <header class="pane-head">
+                <h3 class="day-detail-title">이번 달 일정</h3>
+                <button id="btn-add-event" class="primary small" type="button">+ 일정 추가</button>
+              </header>
+              <div id="proj-month-events" class="event-list">
+                <p class="muted">이번 달 등록된 일정이 없습니다.</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="history-view" class="history hidden">
+          <aside id="history-snaps" class="history-snaps" aria-label="회차 목록"></aside>
+          <section id="history-detail" class="history-detail" aria-live="polite"></section>
+        </section>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <div id="event-modal" class="diff-modal event-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-event="1"></div>
+      <div class="event-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span id="event-modal-title">일정 추가</span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-event-cancel" class="ghost-sm" type="button" data-close-event="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body">
+          <label class="form-row">
+            <span class="form-label">제목 <span class="form-req">*</span></span>
+            <input id="event-title" type="text" autocomplete="off" />
+          </label>
+          <div class="form-row">
+            <label class="form-label" for="event-due">마감일</label>
+            <div class="due-input-group">
+              <input id="event-due" type="date" min="1900-01-01" max="9999-12-31" />
+              <label class="due-nolimit" for="event-due-none">
+                <input id="event-due-none" type="checkbox" />
+                <span>마감일 없음 (미정)</span>
+              </label>
+            </div>
+          </div>
+          <label class="form-row">
+            <span class="form-label">설명</span>
+            <textarea id="event-desc" rows="4"></textarea>
+          </label>
+          <label class="form-row form-row-status hidden" id="event-status-row">
+            <span class="form-label">상태</span>
+            <span class="status-toggle">
+              <label><input type="radio" name="event-status" value="open" /> open</label>
+              <label><input type="radio" name="event-status" value="done" /> done</label>
+            </span>
+          </label>
+        </div>
+        <footer class="event-foot">
+          <button id="btn-event-delete" class="danger hidden" type="button">삭제</button>
+          <div class="spacer"></div>
+          <button id="btn-event-cancel2" class="ghost-sm" type="button" data-close-event="1">취소</button>
+          <button id="btn-event-save" class="primary" type="button">저장</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="dates-modal" class="diff-modal dates-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-dates="1"></div>
+      <div class="dates-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span>프로젝트 일정 설정</span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-dates-cancel" class="ghost-sm" type="button" data-close-dates="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body sched-body">
+          <div class="sched-title">개발 기간</div>
+          <div class="form-row">
+            <label class="form-label" for="dates-start">시작일</label>
+            <div class="due-input-group">
+              <input id="dates-start" type="date" min="1900-01-01" max="9999-12-31" />
+              <label class="due-nolimit" for="dates-start-none">
+                <input id="dates-start-none" type="checkbox" />
+                <span>미정</span>
+              </label>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="form-label" for="dates-end">종료일 (완료일·예정일)</label>
+            <div class="due-input-group">
+              <input id="dates-end" type="date" min="1900-01-01" max="9999-12-31" />
+              <label class="due-nolimit" for="dates-end-none">
+                <input id="dates-end-none" type="checkbox" />
+                <span>미정</span>
+              </label>
+            </div>
+          </div>
+          <p id="dates-dev-summary" class="sched-summary"></p>
+          <div class="sched-title">
+            <span>유지보수 기간</span>
+            <label class="due-nolimit" for="maint-on"><input id="maint-on" type="checkbox" /><span>기록</span></label>
+          </div>
+          <div id="maint-fields" class="sched-fields">
+            <div class="form-row">
+              <span class="form-label">시작</span>
+              <div class="sched-choice">
+                <label><input type="radio" name="maint-start-mode" value="dev" checked /> 개발 종료 다음 날부터</label>
+                <label><input type="radio" name="maint-start-mode" value="date" /> 날짜 지정</label>
+                <input id="maint-start" type="date" min="1900-01-01" max="9999-12-31" />
+              </div>
+            </div>
+            <div class="form-row">
+              <span class="form-label">끝</span>
+              <div class="sched-choice">
+                <label><input type="radio" name="maint-end-mode" value="now" checked /> 현재 진행 중</label>
+                <label><input type="radio" name="maint-end-mode" value="date" /> 마감</label>
+                <input id="maint-end" type="date" min="1900-01-01" max="9999-12-31" />
+              </div>
+            </div>
+            <p id="maint-summary" class="sched-summary"></p>
+          </div>
+          <div class="sched-title">
+            <span>인수인계</span>
+            <button id="btn-handover-add" class="ghost-sm" type="button">+ 기록 추가</button>
+          </div>
+          <div id="handover-list" class="handover-list"></div>
+          <p class="muted hint">미정 체크 또는 비워두고 저장하면 해당 값이 삭제됩니다. 인수인계에서 이름과 메모를 모두 비운 줄은 저장하지 않습니다.</p>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button id="btn-dates-cancel2" class="ghost-sm" type="button" data-close-dates="1">취소</button>
+          <button id="btn-dates-save" class="primary" type="button">저장</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="unregister-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-unregister="1"></div>
+      <div class="rename-dialog unregister-dialog" role="dialog" aria-modal="true" aria-labelledby="unregister-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="unregister-title">등록 해제</span></div>
+          <div class="diff-toolbar">
+            <button class="ghost-sm" type="button" data-close-unregister="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body">
+          <p id="unregister-path" class="muted hint"></p>
+          <label class="unregister-choice">
+            <input type="radio" name="unregister-mode" value="keep" checked />
+            <span><strong>관리만 중지</strong><br /><span class="muted">감시와 자동 백업을 멈춥니다. 백업 데이터는 보관소에 남겨 두어, 다시 등록하면 이어서 쓸 수 있습니다.</span></span>
+          </label>
+          <label class="unregister-choice">
+            <input type="radio" name="unregister-mode" value="delete" />
+            <span><strong>백업 데이터까지 삭제</strong><br /><span id="unregister-delete-hint" class="muted">불러오는 중입니다…</span></span>
+          </label>
+          <div id="unregister-danger" class="unregister-danger hidden">
+            <div id="unregister-marks" class="scope-missing hidden"></div>
+            <p>지운 백업 데이터는 되돌릴 수 없습니다. 원본 폴더의 파일은 지우지 않습니다.</p>
+            <label class="form-row">
+              <span class="form-label">확인을 위해 프로젝트 이름 <strong id="unregister-name"></strong> 을(를) 입력하세요</span>
+              <input id="unregister-confirm" type="text" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button class="ghost-sm" type="button" data-close-unregister="1">취소</button>
+          <button id="btn-unregister-run" class="danger" type="button">등록 해제</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="srcmove-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-srcmove="1"></div>
+      <div class="rename-dialog srcmove-dialog" role="dialog" aria-modal="true" aria-labelledby="srcmove-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="srcmove-title">원본소스 이관</span></div>
+          <div class="diff-toolbar">
+            <button class="ghost-sm" type="button" data-close-srcmove="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body">
+          <div class="srcmove-row">
+            <span class="form-label">지금 위치</span>
+            <code id="srcmove-from" class="srcmove-path"></code>
+          </div>
+          <div class="srcmove-row">
+            <span class="form-label">옮길 위치</span>
+            <div class="srcmove-pick">
+              <code id="srcmove-parent" class="srcmove-path muted">폴더를 고르세요</code>
+              <button id="btn-srcmove-pick" class="ghost-sm" type="button">폴더 고르기…</button>
+            </div>
+          </div>
+          <div class="srcmove-row">
+            <span class="form-label">새 경로</span>
+            <code id="srcmove-to" class="srcmove-path"></code>
+          </div>
+          <p id="srcmove-method" class="muted hint"></p>
+          <p id="srcmove-error" class="scope-missing hidden"></p>
+          <p class="muted hint">회차·메모·달력·색은 그대로 이어집니다. 옮기는 동안 이 폴더를 연 편집기, 탐색기 창, 터미널은 닫아 주세요.</p>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button class="ghost-sm" type="button" data-close-srcmove="1">취소</button>
+          <button id="btn-srcmove-run" class="primary" type="button" disabled>이관하기</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="about-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-about="1"></div>
+      <div class="rename-dialog about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="about-title">프로그램 정보</span></div>
+          <div class="diff-toolbar">
+            <button class="ghost-sm" type="button" data-close-about="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body about-body">
+          <div class="about-name">FolderSVN <span id="about-version" class="muted"></span></div>
+          <p>폴더 자동 백업·복원 프로그램입니다.</p>
+          <ul>
+            <li>등록한 폴더의 변경을 감시해 회차(스냅샷)로 저장합니다.</li>
+            <li>원하는 회차로 폴더 전체나 일부 파일을 되돌릴 수 있습니다.</li>
+            <li>파일과 폴더에 메모와 중요 표시를 남길 수 있습니다.</li>
+            <li>인터넷 없이 이 PC와 지정한 보관소에서만 동작합니다.</li>
+          </ul>
+          <div class="about-contact"><span class="muted">만든이</span> 코드집사</div>
+          <div class="about-contact"><span class="muted">문의</span> GitHub 이슈</div>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button class="primary" type="button" data-close-about="1">확인</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="rename-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-rename="1"></div>
+      <div class="rename-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span>프로젝트 별명</span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-rename-cancel" class="ghost-sm" type="button" data-close-rename="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body">
+          <label class="form-row">
+            <span class="form-label">별명</span>
+            <input id="rename-input" type="text" maxlength="50" autocomplete="off" />
+          </label>
+          <p id="rename-folder-hint" class="muted hint"></p>
+          <p class="muted hint">비워두고 저장하면 별명이 해제됩니다.</p>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button id="btn-rename-cancel2" class="ghost-sm" type="button" data-close-rename="1">취소</button>
+          <button id="btn-rename-save" class="primary" type="button">저장</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="task-mini-list" class="task-mini-list"></div>
+
+    <div id="task-popup" class="diff-modal task-popup hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-popup-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="task-popup-title">작업 진행 중</span></div>
+        </header>
+        <div id="task-popup-list" class="task-popup-list"></div>
+        <footer class="event-foot">
+          <span class="muted hint">작게 보기를 눌러도 작업은 계속됩니다.</span>
+          <div class="spacer"></div>
+          <button id="btn-task-minimize" class="ghost-sm" type="button">작게 보기</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="central-change-modal" class="diff-modal central-change-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="central-change-dialog" role="dialog" aria-modal="true" aria-labelledby="central-change-title">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span id="central-change-title">중앙 보관소 변경</span>
+          </div>
+        </header>
+        <div class="event-body">
+          <p class="central-change-notice">
+            중앙 보관소 변경은 자유입니다. 하지만 기존 스냅샷 이력은 파일로만 존재합니다.
+          </p>
+          <p id="central-change-path" class="muted hint central-change-path"></p>
+          <div class="central-change-option">
+            <strong>기존 데이터 이동</strong>
+            <p class="muted hint">
+              기존 보관소의 모든 프로젝트 이력을 새 보관소로 옮깁니다. 다른 드라이브로 옮길 때는
+              복사한 내용을 확인한 뒤 원본을 삭제합니다.
+            </p>
+            <p id="central-change-capacity" class="hint"></p>
+            <p id="central-change-blocked" class="hint central-change-blocked hidden"></p>
+          </div>
+          <div class="central-change-option">
+            <strong>새로 시작</strong>
+            <p class="muted hint">
+              기존 데이터는 이전 폴더에 그대로 두고, 프로젝트마다 첫 스냅샷부터 다시 시작합니다.
+              기존 스냅샷·일정·복원 방지 설정은 새 보관소에서 보이지 않습니다.
+            </p>
+            <p id="central-change-restart" class="hint"></p>
+          </div>
+          <p id="central-change-progress" class="hint hidden" role="status"></p>
+        </div>
+        <footer class="event-foot">
+          <button id="btn-central-change-cancel" class="ghost-sm" type="button">취소</button>
+          <div class="spacer"></div>
+          <button id="btn-central-change-fresh" class="ghost-sm" type="button">새로 시작</button>
+          <button id="btn-central-change-move" class="primary" type="button">기존 데이터 이동</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="settings-modal" class="diff-modal settings-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-settings="1"></div>
+      <div class="settings-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span>설정</span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-settings-cancel" class="ghost-sm" type="button" data-close-settings="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="settings-body">
+          <section class="settings-section">
+            <h3 class="settings-section-title">중앙 스냅샷 보관소</h3>
+            <p class="muted hint">
+              모든 프로젝트의 스냅샷을 한 폴더에 모아 저장합니다. 외장하드나 NAS를 지정하면
+              백업과 재난 복구가 용이해집니다.
+            </p>
+            <div class="form-row">
+              <label class="form-label" for="settings-central-root">보관소 폴더</label>
+              <div class="settings-path-row">
+                <input id="settings-central-root" type="text" readonly placeholder="(미설정 — 로컬 .foldersvn 폴더 사용)" />
+                <button id="btn-settings-pick-central" class="ghost-sm" type="button">폴더 선택</button>
+                <button id="btn-settings-clear-central" class="ghost-sm" type="button">해제</button>
+              </div>
+              <p id="settings-central-status" class="muted hint"></p>
+            </div>
+            <div id="settings-migration-block" class="migration-block hidden">
+              <p class="hint">
+                기존 프로젝트 <strong id="settings-legacy-count">0</strong>개가 로컬
+                <code>.foldersvn/</code> 에 저장되어 있습니다.
+              </p>
+              <button id="btn-settings-migrate" class="primary" type="button">중앙 보관소로 이전</button>
+            </div>
+          </section>
+          <section class="settings-section" id="settings-backup-section">
+            <h3 class="settings-section-title">보관소 백업</h3>
+            <p class="muted hint">
+              보관소 전체를 외장하드나 회사 드라이브 같은 다른 폴더에 정한 일정으로 복사합니다.
+              복사한 파일이 원본과 같은지 확인하며, 멈추면 다음에 이어서 복사합니다. latest 복사본은 다시 만들 수 있어 복사하지 않습니다.
+            </p>
+            <div class="form-row">
+              <label class="form-label" for="backup-dest">사본을 둘 폴더</label>
+              <div class="settings-path-row">
+                <input id="backup-dest" type="text" readonly placeholder="(폴더를 선택하세요)" />
+                <button id="btn-backup-pick" class="ghost-sm" type="button">폴더 선택</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="backup-mode">복사 방식</label>
+              <div class="backup-inline">
+                <select id="backup-mode">
+                  <option value="replace">기존 사본 교체 (새 사본을 확인한 뒤 바꿈)</option>
+                  <option value="incremental">이어서 저장 (새 데이터만 추가)</option>
+                  <option value="dated">날짜별 새 폴더</option>
+                </select>
+                <label id="backup-keep-row" class="hidden">남길 개수 <input id="backup-keep" type="number" min="0" max="999" /> <span class="muted">(0 = 모두)</span></label>
+              </div>
+            </div>
+            <div class="form-row">
+              <span class="form-label">일정</span>
+              <div class="backup-inline" role="radiogroup" aria-label="반복">
+                <label><input type="radio" name="backup-repeat" value="off" /> 끄기</label>
+                <label><input type="radio" name="backup-repeat" value="daily" /> 매일</label>
+                <label><input type="radio" name="backup-repeat" value="days" /> 요일 선택</label>
+              </div>
+              <div id="backup-days" class="backup-inline"></div>
+            </div>
+            <label class="form-row">
+              <span class="form-label">시각 (쉼표로 여러 개)</span>
+              <input id="backup-times" type="text" placeholder="예: 03:00, 13:30" autocomplete="off" />
+            </label>
+            <label class="settings-check">
+              <input id="backup-catch-up" type="checkbox" />
+              <span>정한 시각에 앱이 꺼져 있었으면 다음에 켤 때 백업</span>
+            </label>
+            <div class="backup-actions">
+              <button id="btn-backup-save" class="primary" type="button">저장</button>
+              <button id="btn-backup-now" class="ghost-sm" type="button">지금 백업</button>
+              <button id="btn-backup-cancel" class="ghost-sm hidden" type="button">멈추기</button>
+              <button id="btn-backup-log" class="ghost-sm" type="button">로그 열기</button>
+            </div>
+            <div id="backup-status" class="backup-status"></div>
+            <div id="backup-history" class="backup-history"></div>
+          </section>
+          <section class="settings-section" id="settings-lock-section">
+            <h3 class="settings-section-title">앱 잠금</h3>
+            <label class="settings-check" for="lock-enabled">
+              <input id="lock-enabled" type="checkbox" />
+              <span>FolderSVN 화면을 잠금 번호로 잠그기</span>
+            </label>
+            <label class="form-row lock-idle-row">
+              <span class="form-label">자동 잠금</span>
+              <select id="lock-idle">
+                <option value="0">안 함</option>
+                <option value="5">5분 동안 쓰지 않으면</option>
+                <option value="10">10분 동안 쓰지 않으면</option>
+                <option value="30">30분 동안 쓰지 않으면</option>
+                <option value="60">1시간 동안 쓰지 않으면</option>
+              </select>
+            </label>
+            <div class="lock-pin-row">
+              <input id="lock-current" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="지금 번호" />
+              <input id="lock-new" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="새 번호 4자리" />
+              <button id="btn-lock-pin" class="ghost-sm" type="button">번호 정하기</button>
+              <button id="btn-lock-now" class="ghost-sm" type="button">지금 잠그기</button>
+            </div>
+            <p id="lock-settings-hint" class="muted hint"></p>
+            <p class="muted hint">
+              켜 두면 FolderSVN 을 켤 때와 트레이에서 창을 다시 열 때 번호를 묻습니다. 잠겨 있어도 자동 백업은 계속됩니다.
+              화면만 잠그는 기능이라 탐색기로 파일을 여는 것은 막지 않습니다.
+            </p>
+          </section>
+          <section class="settings-section">
+            <h3 class="settings-section-title">실행</h3>
+            <label class="settings-check" for="settings-autostart">
+              <input id="settings-autostart" type="checkbox" disabled />
+              <span>윈도우 시작 시 자동 실행</span>
+            </label>
+            <p class="muted hint">윈도우에 로그인하면 창 없이 트레이에서 시작합니다.</p>
+            <label class="form-row lock-idle-row">
+              <span class="form-label">켤 때 변경 확인</span>
+              <select id="startup-mode">
+                <option value="ask">자동 확인 프로젝트가 많으면(20개 이상) 묻기</option>
+                <option value="auto">자동 확인 프로젝트만</option>
+                <option value="all">모든 프로젝트</option>
+                <option value="skip">확인하지 않음</option>
+              </select>
+            </label>
+            <p class="muted hint">
+              앱이 꺼져 있던 동안 바뀐 파일을 켤 때 확인합니다. 프로젝트별로 끄려면 왼쪽 목록에서 오른쪽 클릭 → "켤 때 자동 확인 끄기".
+              켜져 있는 동안의 실시간 감시는 설정과 상관없이 계속합니다.
+            </p>
+            <label class="settings-check" for="settings-notify">
+              <input id="settings-notify" type="checkbox" />
+              <span>윈도우 알림 표시</span>
+            </label>
+            <label class="form-row lock-idle-row">
+              <span class="form-label">스냅샷 알림</span>
+              <select id="settings-snapshot-notify">
+                <option value="always">저장할 때마다</option>
+                <option value="slow">오래 걸릴 때만</option>
+                <option value="off">받지 않음</option>
+              </select>
+            </label>
+            <button id="btn-notify-test" class="ghost-sm" type="button">알림 시험</button>
+            <p id="settings-notify-hint" class="muted hint">백업 실패와 일정에 따른 보관소 백업 결과도 알립니다. 저장할 때마다를 고르면 10초 안에 이어진 저장은 하나로 묶어 알립니다.</p>
+          </section>
+          <section class="settings-section">
+            <h3 class="settings-section-title">초기화</h3>
+            <p class="muted hint">
+              중앙 보관소 지정을 해제합니다. 실제 보관소 폴더나 등록된 프로젝트는 그대로 유지됩니다.
+            </p>
+            <button id="btn-settings-reset" class="danger" type="button">중앙 보관소 지정 해제</button>
+          </section>
+          <section class="settings-section">
+            <h3 class="settings-section-title">재난 복구</h3>
+            <p class="muted hint">
+              원본 폴더가 없어도 보관소의 데이터로 원하는 회차를 빈 폴더에 조립합니다. 조립한 폴더는 자동으로 등록하지 않습니다.
+            </p>
+            <button id="btn-settings-scan-central" class="ghost-sm" type="button" disabled>보관소 스캔</button>
+            <div id="settings-central-list" class="central-list"></div>
+          </section>
+          <section class="settings-section" id="settings-guard-section">
+            <h3 class="settings-section-title">복원 방지 — 현재 프로젝트</h3>
+            <p class="muted hint">
+              등록된 파일·폴더는 과거 어떤 스냅샷으로 되돌려도 <strong>영향받지 않습니다</strong>.
+              <code>.env</code>·운영 설정·법적 산출물처럼 실수로 돌아가면 치명적인 파일을 보호합니다.
+            </p>
+            <div id="settings-guard-list" class="guard-list">
+              <p class="muted">프로젝트를 선택한 뒤 설정을 열면 목록이 표시됩니다.</p>
+            </div>
+            <div class="guard-add-row">
+              <input id="settings-guard-input" type="text" placeholder="예: config/production.yml  또는  legal" autocomplete="off" />
+              <button id="btn-settings-guard-add-file" class="ghost-sm" type="button">파일 보호</button>
+              <button id="btn-settings-guard-add-folder" class="ghost-sm" type="button">폴더 보호</button>
+            </div>
+          </section>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button id="btn-settings-close2" class="ghost-sm" type="button" data-close-settings="1">닫기</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="scope-modal" class="diff-modal rollback-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="rollback-dialog scope-dialog" role="dialog" aria-modal="true" aria-labelledby="scope-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="scope-title"></span></div>
+          <div class="diff-toolbar">
+            <button id="btn-scope-close" class="ghost-sm" type="button">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div id="scope-select" class="rollback-body">
+          <div id="scope-notice" class="rollback-notice"></div>
+          <div class="scope-head" aria-hidden="true"><span>이름</span><span>설명</span><span>파일 수</span><span>용량</span><span></span></div>
+          <div id="scope-list" class="rb-list scope-list scope-tree"></div>
+          <div id="scope-total" class="scope-total"></div>
+        </div>
+        <div id="scope-review" class="rollback-body hidden"></div>
+        <footer class="event-foot">
+          <button id="btn-scope-back" class="ghost-sm hidden" type="button">이전</button>
+          <div class="spacer"></div>
+          <button id="btn-scope-cancel" class="ghost-sm" type="button">취소</button>
+          <button id="btn-scope-next" class="primary" type="button"></button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="rollback-modal" class="diff-modal rollback-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-rollback="1"></div>
+      <div class="rollback-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span class="rollback-head-icon">⚠</span>
+            <span>롤백 확인 — <span id="rollback-target-id"></span></span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-rollback-cancel" class="ghost-sm" type="button" data-close-rollback="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="rollback-body">
+          <div id="rollback-meta" class="rollback-meta muted"></div>
+          <div class="rollback-notice">
+            이 작업은 현재 파일을 아래와 같이 변경합니다. 안전을 위해 실행 직전 현재 상태가
+            <strong>자동 보존 스냅샷</strong>으로 저장되며, 되돌리기 버튼으로 취소할 수 있습니다.
+          </div>
+          <div id="rollback-warning" class="rollback-notice notice-danger hidden"></div>
+          <div class="rollback-modes" role="radiogroup" aria-label="롤백 방식">
+            <label><input type="radio" name="rollback-mode" value="files" disabled /> <strong>파일별 롤백</strong> 고른 항목만</label>
+            <label><input type="radio" name="rollback-mode" value="full" disabled /> <strong>폴더 전체 롤백</strong> 아래 항목 모두</label>
+          </div>
+          <div id="rollback-summary" class="rollback-summary"></div>
+          <input id="rollback-search" type="search" placeholder="파일이나 폴더 경로 검색" autocomplete="off" />
+          <div id="rollback-filelist" class="rollback-filelist"></div>
+        </div>
+        <footer class="event-foot">
+          <div class="spacer"></div>
+          <button id="btn-rollback-cancel2" class="ghost-sm" type="button" data-close-rollback="1">취소</button>
+          <button id="btn-rollback-confirm" class="danger" type="button">롤백 실행</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="assemble-modal" class="diff-modal rollback-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="rollback-dialog" role="dialog" aria-modal="true" aria-labelledby="assemble-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="assemble-title"></span></div>
+          <div class="diff-toolbar">
+            <button id="btn-assemble-close" class="ghost-sm" type="button">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="rollback-body">
+          <div class="rollback-notice">
+            선택한 회차를 빈 폴더에 그대로 만듭니다. 현재 프로젝트와 보관소는 바꾸지 않으며,
+            조립한 폴더는 자동으로 등록하지 않습니다. 조립이 중간에 멈췄다면 같은 폴더를 선택하세요. 이어서 조립합니다.
+          </div>
+          <div id="assemble-form">
+            <label class="form-row">
+              <span class="form-label">회차</span>
+              <select id="assemble-snapshot"></select>
+            </label>
+            <div class="form-row">
+              <label class="form-label" for="assemble-dest">조립할 빈 폴더</label>
+              <div class="settings-path-row">
+                <input id="assemble-dest" type="text" readonly placeholder="(폴더를 선택하세요)" />
+                <button id="btn-assemble-pick" class="ghost-sm" type="button">폴더 선택</button>
+              </div>
+            </div>
+          </div>
+          <div id="assemble-result" class="assemble-result"></div>
+        </div>
+        <footer class="event-foot">
+          <button id="btn-assemble-open" class="ghost-sm hidden" type="button">조립한 폴더 열기</button>
+          <div class="spacer"></div>
+          <button id="btn-assemble-cancel" class="ghost-sm" type="button">닫기</button>
+          <button id="btn-assemble-next" class="primary" type="button">조각 검사</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="storage-modal" class="diff-modal rollback-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="rollback-dialog" role="dialog" aria-modal="true" aria-labelledby="storage-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="storage-title"></span></div>
+          <div class="diff-toolbar">
+            <button id="btn-storage-close" class="ghost-sm" type="button">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div id="storage-select" class="rollback-body">
+          <div id="storage-usage" class="storage-usage"></div>
+          <div class="storage-mirror">
+            <div>
+              <strong>탐색기용 최신 복사본(latest)</strong>
+              <div class="muted">꺼도 모든 회차를 복원할 수 있지만, 탐색기에서 최신 파일을 바로 열 수 없습니다.</div>
+            </div>
+            <button id="btn-storage-mirror" class="ghost-sm" type="button"></button>
+          </div>
+          <div id="storage-notice" class="rollback-notice"></div>
+          <div id="storage-list" class="rb-list scope-list"></div>
+        </div>
+        <div id="storage-review" class="rollback-body hidden"></div>
+        <footer class="event-foot">
+          <button id="btn-storage-back" class="ghost-sm hidden" type="button">이전</button>
+          <div class="spacer"></div>
+          <button id="btn-storage-cancel" class="ghost-sm" type="button">닫기</button>
+          <button id="btn-storage-next" class="primary" type="button"></button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="store-modal" class="diff-modal store-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="rollback-dialog" role="dialog" aria-modal="true" aria-labelledby="store-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="store-title"></span></div>
+        </header>
+        <div id="store-body" class="rollback-body"></div>
+        <footer class="event-foot">
+          <button id="btn-store-later" class="ghost-sm" type="button">나중에</button>
+          <div class="spacer"></div>
+          <button id="btn-store-fresh" class="ghost-sm" type="button">새로 시작</button>
+          <button id="btn-store-recheck" class="ghost-sm" type="button">다시 확인</button>
+          <button id="btn-store-pick" class="ghost-sm" type="button">보관소 위치 선택</button>
+          <button id="btn-store-next" class="primary" type="button"></button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="diff-modal" class="diff-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close="1"></div>
+      <div class="diff-dialog" role="dialog" aria-modal="true">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span id="diff-change-badge" class="diff-badge"></span>
+            <span id="diff-file-path" class="diff-file-path"></span>
+            <span id="diff-snap-info" class="muted"></span>
+          </div>
+          <div class="diff-toolbar">
+            <button id="btn-diff-explorer" class="ghost-sm" type="button">Explorer 열기</button>
+            <button id="btn-diff-folder" class="ghost-sm" type="button">폴더 열기</button>
+            <button id="btn-diff-next" class="ghost-sm hidden" type="button" title="다음 변경된 곳으로 이동 (F8, Shift+F8 은 이전)">변경된 곳</button>
+            <button id="btn-diff-size" class="ghost-sm" type="button" title="창 크기 바꾸기 (제목 줄 더블클릭)">최대화</button>
+            <button id="btn-diff-close" class="ghost-sm" type="button" data-close="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div id="diff-body" class="diff-body"></div>
+      </div>
+    </div>
+
+    <div id="note-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop" data-close-note="1"></div>
+      <div class="rename-dialog note-dialog" role="dialog" aria-modal="true" aria-labelledby="note-title">
+        <header class="diff-head">
+          <div class="diff-title">
+            <span id="note-title">메모</span>
+            <span id="note-target" class="note-target"></span>
+          </div>
+          <div class="diff-toolbar">
+            <button class="ghost-sm" type="button" data-close-note="1">닫기 (Esc)</button>
+          </div>
+        </header>
+        <div class="event-body">
+          <div id="note-scope" class="note-scope">
+            <label class="settings-check"><input id="note-private" type="radio" name="note-scope" checked /><span>개인 메모</span></label>
+            <label class="settings-check"><input id="note-shared" type="radio" name="note-scope" /><span>공유 메모</span></label>
+          </div>
+          <p id="note-scope-hint" class="muted hint"></p>
+          <textarea id="note-text" class="note-text" rows="7" maxlength="2000" placeholder="메모를 입력하세요"></textarea>
+          <div class="note-foot-info">
+            <span id="note-info" class="muted"></span>
+            <span id="note-count" class="muted"></span>
+          </div>
+        </div>
+        <footer class="event-foot">
+          <button id="btn-note-delete" class="danger" type="button">메모 지우기</button>
+          <div class="spacer"></div>
+          <button class="ghost-sm" type="button" data-close-note="1">취소</button>
+          <button id="btn-note-save" class="primary" type="button" title="Ctrl+Enter">저장</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="startup-modal" class="diff-modal rename-modal hidden" aria-hidden="true">
+      <div class="diff-backdrop"></div>
+      <div class="rename-dialog" role="dialog" aria-modal="true" aria-labelledby="startup-title">
+        <header class="diff-head">
+          <div class="diff-title"><span id="startup-title">켤 때 변경 확인</span></div>
+        </header>
+        <div class="event-body">
+          <p id="startup-summary"></p>
+          <p class="muted hint">확인은 백그라운드에서 진행되며, 그동안에도 앱을 쓸 수 있습니다. 확인이 끝난 뒤 바뀐 파일 수를 셉니다. 건너뛰어도 실시간 감시는 계속합니다.</p>
+          <label class="settings-check"><input id="startup-remember" type="checkbox" /><span>다음부터 묻지 않고 이 방식으로 (설정에서 바꿀 수 있습니다)</span></label>
+        </div>
+        <footer class="event-foot startup-foot">
+          <button id="btn-startup-skip" class="ghost-sm" type="button">이번엔 건너뛰기</button>
+          <div class="spacer"></div>
+          <button id="btn-startup-all" class="ghost-sm" type="button">모든 프로젝트</button>
+          <button id="btn-startup-auto" class="primary" type="button">자동 확인 프로젝트만</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="lock-screen" class="lock-screen" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+      <div class="lock-box">
+        <div class="lock-logo">FSVN</div>
+        <p id="lock-title" class="lock-title">불러오는 중입니다…</p>
+        <input id="lock-pin" class="lock-pin hidden" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="잠금 번호" />
+        <p id="lock-message" class="lock-message"></p>
+        <p id="lock-forgot" class="muted hint lock-forgot"></p>
+      </div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
