@@ -66,7 +66,13 @@ pub fn show(title: &str, body: &str) {
 
 /// 설정과 관계없이 알림을 띄운다. 알림이 뜨는지 시험할 때 쓴다.
 pub fn test() -> Result<()> {
-    show_now("FolderSVN 알림 시험", "이 알림이 보이면 윈도우 알림이 정상입니다.")
+    show_now(
+        foldersvn::lang::pick("FolderSVN 알림 시험", "FolderSVN test notification"),
+        foldersvn::lang::pick(
+            "이 알림이 보이면 윈도우 알림이 정상입니다.",
+            "If you can see this, Windows notifications are working.",
+        ),
+    )
 }
 
 fn show_anyway(title: &str, body: &str) {

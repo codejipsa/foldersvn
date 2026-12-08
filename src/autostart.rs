@@ -46,7 +46,7 @@ impl Autostart {
             hkcu.open_subkey(&self.run_key)
                 .and_then(|key| key.get_value::<String, _>(VALUE_NAME)),
         )
-        .context("자동 실행 설정을 읽지 못했습니다")?;
+        .context(crate::lang::pick("자동 실행 설정을 읽지 못했습니다", "Could not read the auto-start setting"))?;
         let expected = command(exe)?;
         if !registered.is_some_and(|value| value.eq_ignore_ascii_case(&expected)) {
             return Ok(false);
@@ -56,7 +56,7 @@ impl Autostart {
             hkcu.open_subkey(&self.approved_key)
                 .and_then(|key| key.get_raw_value(VALUE_NAME)),
         )
-        .context("시작 프로그램 상태를 읽지 못했습니다")?;
+        .context(crate::lang::pick("시작 프로그램 상태를 읽지 못했습니다", "Could not read the startup app status"))?;
         // 첫 바이트가 홀수이면 작업 관리자에서 사용 안 함으로 바꾼 상태다.
         let disabled = approved.is_some_and(|v| v.bytes.first().is_some_and(|b| b & 1 == 1));
         Ok(!disabled)
@@ -68,12 +68,12 @@ impl Autostart {
             RegKey::predef(HKEY_CURRENT_USER)
                 .create_subkey(&self.run_key)
                 .and_then(|(key, _)| key.set_value(VALUE_NAME, &value))
-                .context("자동 실행을 등록하지 못했습니다")?;
+                .context(crate::lang::pick("자동 실행을 등록하지 못했습니다", "Could not register auto-start"))?;
         } else {
-            delete_value(&self.run_key).context("자동 실행을 해제하지 못했습니다")?;
+            delete_value(&self.run_key).context(crate::lang::pick("자동 실행을 해제하지 못했습니다", "Could not turn off auto-start"))?;
         }
         // 작업 관리자에 남은 "사용 안 함" 기록이 새 설정을 막지 않게 한다.
-        delete_value(&self.approved_key).context("시작 프로그램 상태를 정리하지 못했습니다")
+        delete_value(&self.approved_key).context(crate::lang::pick("시작 프로그램 상태를 정리하지 못했습니다", "Could not clean up the startup app status"))
     }
 }
 
@@ -81,7 +81,7 @@ impl Autostart {
 fn command(exe: &Path) -> Result<String> {
     let exe = exe
         .to_str()
-        .ok_or_else(|| anyhow!("실행 파일 경로를 처리할 수 없습니다: {}", exe.display()))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("실행 파일 경로를 처리할 수 없습니다: {}", "Cannot handle the executable path: {}", exe.display())))?;
     Ok(format!("\"{exe}\" {HIDDEN_ARG}"))
 }
 

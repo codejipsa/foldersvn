@@ -50,7 +50,7 @@ impl CentralConfig {
     pub fn appdata_dir() -> Result<PathBuf> {
         let base = dirs::config_dir()
             .or_else(dirs::data_dir)
-            .ok_or_else(|| anyhow!("AppData 디렉터리를 찾지 못했습니다"))?;
+            .ok_or_else(|| anyhow!("{}", crate::tr!("AppData 디렉터리를 찾지 못했습니다", "Could not find the AppData folder")))?;
         // 하위 호환: 과거 "aisvn" 폴더가 있으면 "foldersvn" 로 1회 자동 이전.
         // 실패해도 치명적이지 않으므로 조용히 넘김 (비어있는 config 로 폴백).
         let legacy = base.join("aisvn");
@@ -68,7 +68,7 @@ impl CentralConfig {
     pub fn load() -> Result<Self> {
         let path = Self::config_path()?;
         // 손상된 파일을 기본값으로 읽으면 보관소 위치가 말없이 지워지므로 사본을 읽거나 오류를 낸다.
-        Ok(durable::load_json_with_backup(&path, "보관소 위치 설정")?.unwrap_or_default())
+        Ok(durable::load_json_with_backup(&path, crate::lang::pick("보관소 위치 설정", "storage location settings"))?.unwrap_or_default())
     }
 
     pub fn save(&self) -> Result<()> {
@@ -242,7 +242,7 @@ pub fn check_project_location(project: &Path) -> Result<()> {
 pub fn check_project_location_with(project: &Path, central_root: Option<&Path>) -> Result<()> {
     let inside_configured = central_root.is_some_and(|root| root.starts_with(project) || project.starts_with(root));
     if inside_configured || crate::relocate::is_inside_central_projects(project) || is_central_root(project) {
-        anyhow::bail!("중앙 보관소를 포함하는 폴더나 보관소 안의 폴더는 등록할 수 없습니다.");
+        anyhow::bail!("{}", crate::tr!("중앙 보관소를 포함하는 폴더나 보관소 안의 폴더는 등록할 수 없습니다.", "You cannot register a folder that contains the central snapshot storage or a folder inside it."));
     }
     Ok(())
 }

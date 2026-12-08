@@ -117,7 +117,7 @@ pub fn save_json_with_backup<T: Serialize>(path: &Path, value: &T) -> Result<()>
     let bak = bak_path(path);
     // 본 파일은 이미 저장됐으므로 사본 실패를 저장 실패로 알리지 않는다. 다음 저장 때 다시 쓴다.
     if let Err(e) = write_file(&bak, &bytes) {
-        eprintln!("사본을 저장하지 못했습니다: {bak:?}: {e:#}");
+        eprintln!("{}", crate::tr!("사본을 저장하지 못했습니다: {bak:?}: {e:#}", "Could not save the backup copy: {bak:?}: {e:#}"));
     }
     Ok(())
 }
@@ -129,7 +129,7 @@ pub fn load_json_with_backup<T: DeserializeOwned>(path: &Path, what: &str) -> Re
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("{what} 파일을 읽을 수 없습니다: {path:?}")),
+        Err(e) => return Err(e).with_context(|| crate::tr!("{what} 파일을 읽을 수 없습니다: {path:?}", "Cannot read the {what} file: {path:?}")),
     };
     let main_err = match serde_json::from_slice::<T>(&bytes) {
         Ok(value) => return Ok(Some(value)),
@@ -138,14 +138,14 @@ pub fn load_json_with_backup<T: DeserializeOwned>(path: &Path, what: &str) -> Re
     let bak = bak_path(path);
     match fs::read(&bak).map_err(anyhow::Error::from).and_then(|b| Ok(serde_json::from_slice::<T>(&b)?)) {
         Ok(value) => {
-            eprintln!("{what} 파일이 손상돼 마지막으로 저장한 사본으로 읽었습니다: {path:?}");
+            eprintln!("{}", crate::tr!("{what} 파일이 손상돼 마지막으로 저장한 사본으로 읽었습니다: {path:?}", "The {what} file is damaged, so the last saved copy was read: {path:?}"));
             note_recovered(path);
             Ok(Some(value))
         }
         Err(_) => Err(anyhow::Error::from(main_err)).with_context(|| {
-            format!(
+            crate::tr!(
                 "{what} 파일이 손상돼 읽을 수 없고 사본({bak:?})도 쓸 수 없습니다: {path:?}. \
-                 이 파일을 지우면 {what}이(가) 처음 상태로 돌아갑니다."
+                 이 파일을 지우면 {what}이(가) 처음 상태로 돌아갑니다.", "The {what} file is damaged and cannot be read, and its copy ({bak:?}) cannot be used either: {path:?}. Deleting this file resets the {what} to its initial state."
             )
         }),
     }

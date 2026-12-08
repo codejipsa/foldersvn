@@ -107,11 +107,11 @@ impl Repo {
 
     fn plan_baseline_locked(&self, excluded: &[String]) -> Result<(BaselinePlan, Option<Cleanup>)> {
         if !self.policy()?.awaiting_baseline {
-            bail!("이미 최초 확정된 프로젝트입니다.");
+            bail!("{}", crate::tr!("이미 최초 확정된 프로젝트입니다.", "This project already has a baseline."));
         }
         let ids = self.snapshots.list()?;
         if ids.is_empty() {
-            bail!("첫 스냅샷이 아직 없습니다. 첫 스냅샷이 저장된 뒤 확정하세요.");
+            bail!("{}", crate::tr!("첫 스냅샷이 아직 없습니다. 첫 스냅샷이 저장된 뒤 확정하세요.", "There is no first snapshot yet. Confirm the baseline after the first snapshot is saved."));
         }
 
         let excluded = normalize_excluded(excluded)?;
@@ -209,10 +209,10 @@ impl Repo {
         let excluded: Vec<String> = approved.excluded.iter().cloned().collect();
         let (plan, cleanup) = self.plan_baseline_locked(&excluded)?;
         if plan != *approved {
-            bail!("확인한 뒤 파일이 달라져 확정하지 않았습니다. 내용을 다시 확인하세요.");
+            bail!("{}", crate::tr!("확인한 뒤 파일이 달라져 확정하지 않았습니다. 내용을 다시 확인하세요.", "Files changed after the check, so the baseline was not confirmed. Check the contents again."));
         }
         if !plan.missing_originals.is_empty() && !discard_missing {
-            bail!("원본이 없는 파일의 백업본을 지우려면 별도 동의가 필요합니다.");
+            bail!("{}", crate::tr!("원본이 없는 파일의 백업본을 지우려면 별도 동의가 필요합니다.", "Deleting backups of files whose source no longer exists needs separate consent."));
         }
 
         let mut policy = self.policy()?;
@@ -226,7 +226,7 @@ impl Repo {
                 .map(|(path, hash)| (path.as_str(), hash.as_str()))
                 .collect();
             self.verify_objects(&kept)
-                .context("첫 스냅샷을 검사하지 못해 확정하지 않았습니다.")?;
+                .context(crate::lang::pick("첫 스냅샷을 검사하지 못해 확정하지 않았습니다.", "Could not check the first snapshot, so the baseline was not confirmed."))?;
 
             // 중간에 중단돼도 확정 전 상태로 남도록 확정 여부는 마지막에 바꾼다.
             // 데이터를 지우기 전에 세대를 올려야 지워진 데이터를 가리키는 캐시가 쓰이지 않는다.
@@ -264,7 +264,7 @@ impl Repo {
         if failed > 0 {
             outcome
                 .warnings
-                .push(format!("백업 데이터 {failed}개를 지우지 못했습니다."));
+                .push(crate::tr!("백업 데이터 {failed}개를 지우지 못했습니다.", "Could not delete {failed} backup data files."));
         }
 
         let copies: Vec<_> = cleanup
@@ -294,7 +294,7 @@ impl Repo {
         self.exclusive(|| {
             let mut policy = self.policy()?;
             if policy.awaiting_baseline {
-                bail!("최초 확정 전에는 정리 화면에서 제외할 항목을 선택하세요.");
+                bail!("{}", crate::tr!("최초 확정 전에는 정리 화면에서 제외할 항목을 선택하세요.", "Before the baseline, choose items to exclude on the cleanup screen."));
             }
             // 멈춘 롤백을 이어서 하거나 되돌릴 때 제외 목록이 달라지면 복원 범위가 바뀐다.
             self.ensure_no_pending_restore()?;

@@ -22,7 +22,7 @@ impl Registry {
     /// 읽거나 오류를 낸다.
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
-        Ok(durable::load_json_with_backup(&path, "등록된 프로젝트 목록")?.unwrap_or_default())
+        Ok(durable::load_json_with_backup(&path, crate::lang::pick("등록된 프로젝트 목록", "registered project list"))?.unwrap_or_default())
     }
 
     pub fn save(&self) -> Result<()> {
@@ -53,7 +53,7 @@ impl Registry {
         self.projects
             .retain(|p| Some(p) != canon.as_ref() && path_key(p) != raw);
         if self.projects.len() == before {
-            bail!("등록된 프로젝트가 아닙니다: {}", project.display());
+            bail!("{}", crate::tr!("등록된 프로젝트가 아닙니다: {}", "Not a registered project: {}", project.display()));
         }
         self.save()?;
         Ok(true)
@@ -76,7 +76,7 @@ impl Registry {
     pub fn replace(&mut self, old: impl AsRef<Path>, new: impl AsRef<Path>) -> Result<()> {
         let new = fs::canonicalize(new.as_ref())?;
         if self.contains(&new) {
-            bail!("이미 등록된 폴더입니다: {}", new.display());
+            bail!("{}", crate::tr!("이미 등록된 폴더입니다: {}", "This folder is already registered: {}", new.display()));
         }
         let old = old.as_ref();
         let canon = fs::canonicalize(old).ok();
@@ -86,7 +86,7 @@ impl Registry {
             .iter_mut()
             .find(|p| Some(&**p) == canon.as_ref() || path_key(p) == raw)
         else {
-            bail!("등록된 프로젝트가 아닙니다: {}", old.display());
+            bail!("{}", crate::tr!("등록된 프로젝트가 아닙니다: {}", "Not a registered project: {}", old.display()));
         };
         *slot = new;
         self.save()
@@ -96,14 +96,14 @@ impl Registry {
     /// 화면이 보던 목록과 등록 목록이 다르면 오류를 내고 아무것도 바꾸지 않는다.
     pub fn reorder(&mut self, order: &[PathBuf]) -> Result<()> {
         if order.len() != self.projects.len() {
-            bail!("프로젝트 목록이 바뀌었습니다. 새로고침한 뒤 다시 옮기세요.");
+            bail!("{}", crate::tr!("프로젝트 목록이 바뀌었습니다. 새로고침한 뒤 다시 옮기세요.", "The project list changed. Refresh and move it again."));
         }
         let mut taken = vec![false; self.projects.len()];
         let mut next = Vec::with_capacity(order.len());
         for wanted in order {
             let key = path_key(wanted);
             let Some(i) = (0..self.projects.len()).find(|&i| !taken[i] && path_key(&self.projects[i]) == key) else {
-                bail!("프로젝트 목록이 바뀌었습니다. 새로고침한 뒤 다시 옮기세요.");
+                bail!("{}", crate::tr!("프로젝트 목록이 바뀌었습니다. 새로고침한 뒤 다시 옮기세요.", "The project list changed. Refresh and move it again."));
             };
             taken[i] = true;
             next.push(self.projects[i].clone());
@@ -138,7 +138,7 @@ fn dirs_home() -> Result<PathBuf> {
     if let Ok(home) = std::env::var("HOME") {
         return Ok(PathBuf::from(home));
     }
-    Err(anyhow::anyhow!(
-        "홈 디렉터리를 찾지 못했습니다 (USERPROFILE/HOME 미설정)"
-    ))
+    Err(anyhow::anyhow!("{}", crate::tr!(
+        "홈 디렉터리를 찾지 못했습니다 (USERPROFILE/HOME 미설정)", "Could not find the home folder (USERPROFILE/HOME not set)"
+    )))
 }

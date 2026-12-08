@@ -48,7 +48,7 @@ pub(crate) fn ensure_not_running(storage_root: &Path) -> Result<()> {
     let storage = fs::canonicalize(storage_root).unwrap_or_else(|_| storage_root.to_path_buf());
     let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
     if running.iter().any(|root| storage.starts_with(root)) {
-        bail!("보관소 백업 중입니다. 백업이 끝난 뒤 다시 시도하세요.");
+        bail!("{}", crate::tr!("보관소 백업 중입니다. 백업이 끝난 뒤 다시 시도하세요.", "Storage backup is running. Try again after it finishes."));
     }
     Ok(())
 }
@@ -103,22 +103,22 @@ impl BackupSettings {
         let mut times = BTreeSet::new();
         for time in &self.times {
             let parsed = NaiveTime::parse_from_str(time.trim(), "%H:%M")
-                .map_err(|_| anyhow!("시각은 03:00 처럼 입력하세요: {time:?}"))?;
+                .map_err(|_| anyhow!("{}", crate::tr!("시각은 03:00 처럼 입력하세요: {time:?}", "Enter the time like 03:00: {time:?}")))?;
             times.insert(parsed.format("%H:%M").to_string());
         }
         self.times = times.into_iter().collect();
         if self.days.iter().any(|day| *day > 6) {
-            bail!("요일 값이 올바르지 않습니다.");
+            bail!("{}", crate::tr!("요일 값이 올바르지 않습니다.", "Invalid day of the week."));
         }
         if self.repeat != Repeat::Off {
             if self.times.is_empty() {
-                bail!("백업할 시각을 하나 이상 입력하세요.");
+                bail!("{}", crate::tr!("백업할 시각을 하나 이상 입력하세요.", "Enter at least one backup time."));
             }
             if self.repeat == Repeat::Days && self.days.is_empty() {
-                bail!("백업할 요일을 하나 이상 고르세요.");
+                bail!("{}", crate::tr!("백업할 요일을 하나 이상 고르세요.", "Choose at least one backup day."));
             }
             if self.dest.is_none() {
-                bail!("사본을 둘 폴더를 선택하세요.");
+                bail!("{}", crate::tr!("사본을 둘 폴더를 선택하세요.", "Choose a folder for the copy."));
             }
         }
         if let Some(dest) = &self.dest {
@@ -278,7 +278,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
-            .with_context(|| format!("설정을 읽을 수 없습니다: {path:?}")),
+            .with_context(|| crate::tr!("설정을 읽을 수 없습니다: {path:?}", "Cannot read the settings: {path:?}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("read {path:?}")),
     }
@@ -344,9 +344,9 @@ pub fn run_backup_with(
     full_verify: bool,
 ) -> Result<BackupReport> {
     let source = fs::canonicalize(central_root)
-        .with_context(|| format!("보관소를 찾을 수 없습니다: {central_root:?}"))?;
+        .with_context(|| crate::tr!("보관소를 찾을 수 없습니다: {central_root:?}", "Cannot find the storage: {central_root:?}"))?;
     if !RUNNING.lock().unwrap_or_else(|e| e.into_inner()).insert(source.clone()) {
-        bail!("이미 보관소 백업 중입니다.");
+        bail!("{}", crate::tr!("이미 보관소 백업 중입니다.", "Storage backup is already running."));
     }
     struct Done(PathBuf);
     impl Drop for Done {
@@ -359,20 +359,20 @@ pub fn run_backup_with(
     let dest = settings
         .dest
         .as_deref()
-        .ok_or_else(|| anyhow!("사본을 둘 폴더를 선택하세요."))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("사본을 둘 폴더를 선택하세요.", "Choose a folder for the copy.")))?;
     // 네트워크 드라이브에서는 실제 경로 확인이 실패할 수 있으므로 입력한 경로를 그대로 쓴다.
     let dest = std::path::absolute(dest)?;
     if !dest.is_dir() {
-        bail!("사본을 둘 폴더를 찾을 수 없습니다: {dest:?}");
+        bail!("{}", crate::tr!("사본을 둘 폴더를 찾을 수 없습니다: {dest:?}", "Cannot find the folder for the copy: {dest:?}"));
     }
     for dir in keep_out.iter().chain([&source]) {
         let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
         if dest.starts_with(&dir) || fs::canonicalize(&dest).is_ok_and(|d| d.starts_with(&dir)) {
-            bail!("보관소나 등록된 프로젝트 안에는 사본을 둘 수 없습니다: {dest:?}");
+            bail!("{}", crate::tr!("보관소나 등록된 프로젝트 안에는 사본을 둘 수 없습니다: {dest:?}", "The copy cannot be placed inside the storage or a registered project: {dest:?}"));
         }
     }
     if source.starts_with(&dest) {
-        bail!("보관소가 들어 있는 폴더에는 사본을 둘 수 없습니다: {dest:?}");
+        bail!("{}", crate::tr!("보관소가 들어 있는 폴더에는 사본을 둘 수 없습니다: {dest:?}", "The copy cannot be placed in a folder that contains the storage: {dest:?}"));
     }
 
     let entries = collect(&source)?;
@@ -386,7 +386,7 @@ pub fn run_backup_with(
     let mut missing = Vec::new();
     for entry in &entries {
         if cancel.load(Ordering::Relaxed) {
-            bail!("보관소 백업을 멈췄습니다. 다음에 실행하면 이어서 복사합니다.");
+            bail!("{}", crate::tr!("보관소 백업을 멈췄습니다. 다음에 실행하면 이어서 복사합니다.", "Storage backup stopped. It continues copying on the next run."));
         }
         if !is_copied(&work.join(&entry.rel), entry, verify) {
             missing.push(entry);
@@ -399,7 +399,7 @@ pub fn run_backup_with(
     let required: u64 = missing.iter().map(|entry| entry.size()).sum();
     let free = free_bytes(&dest)?;
     if free < required {
-        bail!("사본을 둘 곳의 여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)");
+        bail!("{}", crate::tr!("사본을 둘 곳의 여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)", "Not enough free space for the copy (need {required} bytes, free {free} bytes)"));
     }
 
     let mut amount = Amount {
@@ -423,7 +423,7 @@ pub fn run_backup_with(
             |entry| entry.size(),
             |entry| {
                 if cancel.load(Ordering::Relaxed) {
-                    return Err(anyhow!("취소됨"));
+                    return Err(anyhow!("{}", crate::tr!("취소됨", "Canceled")));
                 }
                 copy_entry(&work, entry)
             },
@@ -441,17 +441,17 @@ pub fn run_backup_with(
     }
     progress::report(Phase::Backup, &amount, "");
     if cancel.load(Ordering::Relaxed) {
-        bail!("보관소 백업을 멈췄습니다. 다음에 실행하면 이어서 복사합니다.");
+        bail!("{}", crate::tr!("보관소 백업을 멈췄습니다. 다음에 실행하면 이어서 복사합니다.", "Storage backup stopped. It continues copying on the next run."));
     }
     if storage_full {
-        bail!("사본을 둘 곳의 공간이 부족해 멈췄습니다. 다음에 실행하면 이어서 복사합니다.");
+        bail!("{}", crate::tr!("사본을 둘 곳의 공간이 부족해 멈췄습니다. 다음에 실행하면 이어서 복사합니다.", "Not enough space for the copy, so it stopped. It continues copying on the next run."));
     }
     if !failed.is_empty() {
-        bail!(
-            "파일 {}개를 복사하지 못했습니다. 다음에 실행하면 이어서 복사합니다.\n{}",
+        bail!("{}", crate::tr!(
+            "파일 {}개를 복사하지 못했습니다. 다음에 실행하면 이어서 복사합니다.\n{}", "Could not copy {} files. It continues copying on the next run.\n{}",
             failed.len(),
             list_files(&failed)
-        );
+        ));
     }
 
     // 이어서 복사한 사본에는 그사이 원본에서 지운 회차가 남아 있을 수 있다.
@@ -573,7 +573,7 @@ fn is_copied(path: &Path, entry: &Entry, verify: bool) -> bool {
 /// 임시 이름으로 복사하고 원본과 같은지 확인한 뒤 이름을 바꾼다.
 fn copy_entry(work: &Path, entry: &Entry) -> Result<()> {
     let path = work.join(&entry.rel);
-    let parent = path.parent().context("상위 폴더가 없습니다")?;
+    let parent = path.parent().context(crate::lang::pick("상위 폴더가 없습니다", "No parent folder"))?;
     fs::create_dir_all(parent).with_context(|| format!("mkdir {parent:?}"))?;
     let mut tmp = path.clone().into_os_string();
     tmp.push(TEMP);
@@ -586,14 +586,14 @@ fn copy_entry(work: &Path, entry: &Entry) -> Result<()> {
                 file.sync_all().with_context(|| format!("sync {tmp:?}"))?;
                 drop(file);
                 if fs::read(&tmp)? != *bytes {
-                    bail!("복사본이 원본과 다릅니다");
+                    bail!("{}", crate::tr!("복사본이 원본과 다릅니다", "The copy differs from the original"));
                 }
             }
             Source::Object { path: from, hash, .. } => {
                 fs::copy(from, &tmp).with_context(|| format!("copy {from:?}"))?;
                 durable::sync_file(&tmp)?;
                 if ObjectStore::hash_file(&tmp)? != *hash {
-                    bail!("복사본이 원본과 다릅니다");
+                    bail!("{}", crate::tr!("복사본이 원본과 다릅니다", "The copy differs from the original"));
                 }
             }
         }
@@ -644,10 +644,10 @@ fn prepare(dest: &Path, mode: BackupMode) -> Result<(PathBuf, PathBuf)> {
                 if base.join(COMPLETE_FILE).is_file() {
                     fs::remove_dir_all(&old).with_context(|| format!("remove {old:?}"))?;
                 } else if base.exists() {
-                    bail!(
+                    bail!("{}", crate::tr!(
                         "끝까지 복사됐는지 알 수 없는 사본과 이전 사본이 함께 있어 어느 쪽도 지우지 않았습니다. \
-                         두 폴더를 확인해 하나를 다른 곳으로 옮긴 뒤 다시 실행하세요: {base:?}, {old:?}"
-                    );
+                         두 폴더를 확인해 하나를 다른 곳으로 옮긴 뒤 다시 실행하세요: {base:?}, {old:?}", "A copy that may not have finished and an earlier copy both exist, so neither was deleted. Check the two folders, move one elsewhere, and run again: {base:?}, {old:?}"
+                    ));
                 } else {
                     fs::rename(&old, &base).with_context(|| format!("rename {old:?}"))?;
                 }
@@ -707,7 +707,7 @@ fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) ->
                 durable::sync_dir(parent);
             }
             if old.exists() {
-                fs::remove_dir_all(&old).with_context(|| format!("기존 사본을 지우지 못했습니다: {old:?}"))?;
+                fs::remove_dir_all(&old).with_context(|| crate::tr!("기존 사본을 지우지 못했습니다: {old:?}", "Could not delete the existing copy: {old:?}"))?;
             }
             Ok(Vec::new())
         }
@@ -724,7 +724,7 @@ fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) ->
                 done.retain(|path| path != folder);
                 let excess = (done.len() + 1).saturating_sub(settings.keep as usize);
                 for old in done.into_iter().take(excess) {
-                    fs::remove_dir_all(&old).with_context(|| format!("오래된 사본을 지우지 못했습니다: {old:?}"))?;
+                    fs::remove_dir_all(&old).with_context(|| crate::tr!("오래된 사본을 지우지 못했습니다: {old:?}", "Could not delete the old copy: {old:?}"))?;
                     removed.push(old);
                 }
             }

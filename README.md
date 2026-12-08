@@ -63,6 +63,7 @@ It never connects to the internet. All data stays on this PC and in a storage fo
 **Other**
 - Closing the window sends it to the tray, where it keeps watching. It can start with Windows.
 - Windows notifications tell you when a snapshot is saved: every time, only when it takes long, or never.
+- English and Korean interface. It follows the Windows display language and can be changed in Settings.
 
 ## Install
 
@@ -122,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File packaging\make-zip.ps1
 | --- | --- |
 | Storage folder (set in settings) | Snapshots, file contents, notes, schedules |
 | `%USERPROFILE%\.foldersvn\registry.json` | List of registered projects |
-| `%APPDATA%\foldersvn\` | App settings, project colors and stages |
+| `%APPDATA%\foldersvn\` | App settings, language, project colors and stages |
 | `.foldersvn-link` in each project folder | A small file pointing to the project in storage |
 
 Uninstalling leaves the storage folder in place. Reinstall, choose the same storage folder, and continue where you left off.
@@ -140,7 +141,6 @@ tests/      Integration tests
 
 - Tested on Windows only.
 - Designed for one user at a time. Several PCs writing to the same storage folder at once is not supported.
-- The interface is in Korean only for now.
 
 ## Author
 

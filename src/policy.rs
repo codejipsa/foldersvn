@@ -45,7 +45,7 @@ impl BackupPolicy {
         let path = Self::path_in(storage_root);
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("백업 설정을 읽을 수 없습니다: {path:?}")),
+                .with_context(|| crate::tr!("백업 설정을 읽을 수 없습니다: {path:?}", "Cannot read the backup settings: {path:?}")),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("read {path:?}")),
         }
@@ -149,11 +149,11 @@ pub fn normalize_excluded(paths: &[String]) -> Result<BTreeSet<String>> {
                 {
                     parts.push(name.to_string_lossy());
                 }
-                _ => bail!("제외할 수 없는 경로입니다: {raw:?}"),
+                _ => bail!("{}", crate::tr!("제외할 수 없는 경로입니다: {raw:?}", "This path cannot be excluded: {raw:?}")),
             }
         }
         if parts.is_empty() {
-            bail!("제외할 수 없는 경로입니다: {raw:?}");
+            bail!("{}", crate::tr!("제외할 수 없는 경로입니다: {raw:?}", "This path cannot be excluded: {raw:?}"));
         }
         // 같은 깊이에서는 제외를 예외보다 먼저 넣는다.
         normalized.push((parts.len(), include, parts.join("/")));

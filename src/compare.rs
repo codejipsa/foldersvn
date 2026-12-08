@@ -49,7 +49,7 @@ impl Repo {
     pub fn compare_snapshots(&self, snapshot_id: u64, base_id: Option<u64>) -> Result<Comparison> {
         let target = self.snapshots.load(snapshot_id)?;
         let base = match base_id {
-            Some(id) if id >= snapshot_id => bail!("더 오래된 회차와만 비교할 수 있습니다."),
+            Some(id) if id >= snapshot_id => bail!("{}", crate::tr!("더 오래된 회차와만 비교할 수 있습니다.", "You can compare only with an older snapshot.")),
             Some(id) => Some(self.snapshots.load(id)?),
             None => self.snapshots.latest_before(snapshot_id)?,
         };

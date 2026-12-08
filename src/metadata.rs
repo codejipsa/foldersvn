@@ -229,7 +229,7 @@ impl SnapshotStore {
     /// 덮어쓰지 않는다.
     pub(crate) fn save_new(&self, snap: &Snapshot) -> Result<()> {
         if self.path_for(snap.id).try_exists()? || self.bak_path_for(snap.id).try_exists()? {
-            return Err(anyhow!("스냅샷 #{} 이 이미 있어 저장하지 않았습니다.", snap.id));
+            return Err(anyhow!("{}", crate::tr!("스냅샷 #{} 이 이미 있어 저장하지 않았습니다.", "Snapshot #{} already exists, so it was not saved.", snap.id)));
         }
         self.save(snap)
     }
@@ -237,7 +237,7 @@ impl SnapshotStore {
     pub fn load(&self, id: u64) -> Result<Snapshot> {
         match self.try_load(id)? {
             Loaded::Valid(snap) => Ok(*snap),
-            Loaded::Damaged(reason) => Err(anyhow!("스냅샷 #{id} 손상: {reason}")),
+            Loaded::Damaged(reason) => Err(anyhow!("{}", crate::tr!("스냅샷 #{id} 손상: {reason}", "Snapshot #{id} is damaged: {reason}"))),
         }
     }
 
@@ -261,7 +261,7 @@ impl SnapshotStore {
                 Ok(Loaded::Valid(Box::new(snap)))
             }
             Err(bak_error) if is_damage(&main_error) && is_damage(&bak_error) => Ok(
-                Loaded::Damaged(format!("본 파일: {main_error:#} / 사본: {bak_error:#}")),
+                Loaded::Damaged(crate::tr!("본 파일: {main_error:#} / 사본: {bak_error:#}", "main file: {main_error:#} / copy: {bak_error:#}")),
             ),
             Err(_) if !is_damage(&main_error) => Err(main_error),
             Err(bak_error) => Err(bak_error),
@@ -372,7 +372,7 @@ fn is_damage(error: &anyhow::Error) -> bool {
 fn try_load_verified(path: &Path, id: u64) -> Result<Snapshot> {
     let snap = parse_verified(path)?;
     if snap.id != id {
-        return Err(anyhow!("스냅샷 번호 불일치 (기록 #{}): {path:?}", snap.id));
+        return Err(anyhow!("{}", crate::tr!("스냅샷 번호 불일치 (기록 #{}): {path:?}", "Snapshot number mismatch (recorded #{}): {path:?}", snap.id)));
     }
     Ok(snap)
 }
@@ -384,7 +384,7 @@ fn parse_verified(path: &Path) -> Result<Snapshot> {
         // 압축을 풀지 못한 것은 파일이 손상된 것이므로 입출력 오류로 전달하지 않는다.
         GzDecoder::new(bytes.as_slice())
             .read_to_end(&mut json)
-            .map_err(|e| anyhow!("압축 해제 실패: {path:?} ({e})"))?;
+            .map_err(|e| anyhow!("{}", crate::tr!("압축 해제 실패: {path:?} ({e})", "Decompression failed: {path:?} ({e})")))?;
         bytes = json;
     }
 
@@ -392,17 +392,17 @@ fn parse_verified(path: &Path) -> Result<Snapshot> {
     if let Ok(wrapped) = serde_json::from_slice::<SnapshotFile>(&bytes) {
         let actual = compute_checksum(&wrapped.snapshot)?;
         if actual != wrapped.checksum {
-            return Err(anyhow!(
-                "체크섬 불일치 — 파일 손상 의심: {path:?} (기록 {}..., 실제 {}...)",
+            return Err(anyhow!("{}", crate::tr!(
+                "체크섬 불일치 — 파일 손상 의심: {path:?} (기록 {}..., 실제 {}...)", "Checksum mismatch, the file may be damaged: {path:?} (recorded {}..., actual {}...)",
                 &wrapped.checksum[..8.min(wrapped.checksum.len())],
                 &actual[..8.min(actual.len())]
-            ));
+            )));
         }
         return Ok(wrapped.snapshot);
     }
 
     // 2) 구버전 평면 포맷 폴백 — 체크섬 없음. 호환 유지.
     let snap: Snapshot = serde_json::from_slice(&bytes)
-        .with_context(|| format!("JSON 파싱 실패: {path:?}"))?;
+        .with_context(|| crate::tr!("JSON 파싱 실패: {path:?}", "JSON parse failed: {path:?}"))?;
     Ok(snap)
 }

@@ -284,7 +284,7 @@
             <span>인수인계</span>
             <button id="btn-handover-add" class="ghost-sm" type="button">+ 기록 추가</button>
           </div>
-          <div id="handover-list" class="handover-list"></div>
+          <div id="handover-list" class="handover-list" data-empty="기록이 없습니다. + 기록 추가로 담당자와 넘겨받은 사람, 넘긴 날짜를 적습니다."></div>
           <p class="muted hint">미정 체크 또는 비워두고 저장하면 해당 값이 삭제됩니다. 인수인계에서 이름과 메모를 모두 비운 줄은 저장하지 않습니다.</p>
         </div>
         <footer class="event-foot">
@@ -456,8 +456,7 @@
           <div class="central-change-option">
             <strong>기존 데이터 이동</strong>
             <p class="muted hint">
-              기존 보관소의 모든 프로젝트 이력을 새 보관소로 옮깁니다. 다른 드라이브로 옮길 때는
-              복사한 내용을 확인한 뒤 원본을 삭제합니다.
+              기존 보관소의 모든 프로젝트 이력을 새 보관소로 옮깁니다. 다른 드라이브로 옮길 때는 복사한 내용을 확인한 뒤 원본을 삭제합니다.
             </p>
             <p id="central-change-capacity" class="hint"></p>
             <p id="central-change-blocked" class="hint central-change-blocked hidden"></p>
@@ -465,8 +464,7 @@
           <div class="central-change-option">
             <strong>새로 시작</strong>
             <p class="muted hint">
-              기존 데이터는 이전 폴더에 그대로 두고, 프로젝트마다 첫 스냅샷부터 다시 시작합니다.
-              기존 스냅샷·일정·복원 방지 설정은 새 보관소에서 보이지 않습니다.
+              기존 데이터는 이전 폴더에 그대로 두고, 프로젝트마다 첫 스냅샷부터 다시 시작합니다. 기존 스냅샷·일정·복원 방지 설정은 새 보관소에서 보이지 않습니다.
             </p>
             <p id="central-change-restart" class="hint"></p>
           </div>
@@ -494,10 +492,20 @@
         </header>
         <div class="settings-body">
           <section class="settings-section">
+            <h3 class="settings-section-title">언어 / Language</h3>
+            <label class="form-row lock-idle-row">
+              <span class="form-label">화면 언어</span>
+              <select id="settings-language" data-i18n-skip>
+                <option value="en">English</option>
+                <option value="ko">한국어</option>
+              </select>
+            </label>
+            <p class="muted hint">바꾸면 화면을 다시 불러옵니다.</p>
+          </section>
+          <section class="settings-section">
             <h3 class="settings-section-title">중앙 스냅샷 보관소</h3>
             <p class="muted hint">
-              모든 프로젝트의 스냅샷을 한 폴더에 모아 저장합니다. 외장하드나 NAS를 지정하면
-              백업과 재난 복구가 용이해집니다.
+              모든 프로젝트의 스냅샷을 한 폴더에 모아 저장합니다. 외장하드나 NAS를 지정하면 백업과 재난 복구가 용이해집니다.
             </p>
             <div class="form-row">
               <label class="form-label" for="settings-central-root">보관소 폴더</label>
@@ -511,7 +519,7 @@
             <div id="settings-migration-block" class="migration-block hidden">
               <p class="hint">
                 기존 프로젝트 <strong id="settings-legacy-count">0</strong>개가 로컬
-                <code>.foldersvn/</code> 에 저장되어 있습니다.
+                <code>.foldersvn/</code>에 저장되어 있습니다.
               </p>
               <button id="btn-settings-migrate" class="primary" type="button">중앙 보관소로 이전</button>
             </div>
@@ -519,8 +527,7 @@
           <section class="settings-section" id="settings-backup-section">
             <h3 class="settings-section-title">보관소 백업</h3>
             <p class="muted hint">
-              보관소 전체를 외장하드나 회사 드라이브 같은 다른 폴더에 정한 일정으로 복사합니다.
-              복사한 파일이 원본과 같은지 확인하며, 멈추면 다음에 이어서 복사합니다. latest 복사본은 다시 만들 수 있어 복사하지 않습니다.
+              보관소 전체를 외장하드나 회사 드라이브 같은 다른 폴더에 정한 일정으로 복사합니다. 복사한 파일이 원본과 같은지 확인하며, 멈추면 다음에 이어서 복사합니다. latest 복사본은 다시 만들 수 있어 복사하지 않습니다.
             </p>
             <div class="form-row">
               <label class="form-label" for="backup-dest">사본을 둘 폴더</label>
@@ -590,8 +597,7 @@
             </div>
             <p id="lock-settings-hint" class="muted hint"></p>
             <p class="muted hint">
-              켜 두면 FolderSVN 을 켤 때와 트레이에서 창을 다시 열 때 번호를 묻습니다. 잠겨 있어도 자동 백업은 계속됩니다.
-              화면만 잠그는 기능이라 탐색기로 파일을 여는 것은 막지 않습니다.
+              켜 두면 FolderSVN 을 켤 때와 트레이에서 창을 다시 열 때 번호를 묻습니다. 잠겨 있어도 자동 백업은 계속됩니다. 화면만 잠그는 기능이라 탐색기로 파일을 여는 것은 막지 않습니다.
             </p>
           </section>
           <section class="settings-section">
@@ -611,8 +617,7 @@
               </select>
             </label>
             <p class="muted hint">
-              앱이 꺼져 있던 동안 바뀐 파일을 켤 때 확인합니다. 프로젝트별로 끄려면 왼쪽 목록에서 오른쪽 클릭 → "켤 때 자동 확인 끄기".
-              켜져 있는 동안의 실시간 감시는 설정과 상관없이 계속합니다.
+              앱이 꺼져 있던 동안 바뀐 파일을 켤 때 확인합니다. 프로젝트별로 끄려면 왼쪽 목록에서 오른쪽 클릭 → "켤 때 자동 확인 끄기". 켜져 있는 동안의 실시간 감시는 설정과 상관없이 계속합니다.
             </p>
             <label class="settings-check" for="settings-notify">
               <input id="settings-notify" type="checkbox" />
@@ -642,7 +647,7 @@
               원본 폴더가 없어도 보관소의 데이터로 원하는 회차를 빈 폴더에 조립합니다. 조립한 폴더는 자동으로 등록하지 않습니다.
             </p>
             <button id="btn-settings-scan-central" class="ghost-sm" type="button" disabled>보관소 스캔</button>
-            <div id="settings-central-list" class="central-list"></div>
+            <div id="settings-central-list" class="central-list" data-empty="보관소를 지정하고 '보관소 스캔' 버튼을 눌러주세요."></div>
           </section>
           <section class="settings-section" id="settings-guard-section">
             <h3 class="settings-section-title">복원 방지 — 현재 프로젝트</h3>
@@ -738,8 +743,7 @@
         </header>
         <div class="rollback-body">
           <div class="rollback-notice">
-            선택한 회차를 빈 폴더에 그대로 만듭니다. 현재 프로젝트와 보관소는 바꾸지 않으며,
-            조립한 폴더는 자동으로 등록하지 않습니다. 조립이 중간에 멈췄다면 같은 폴더를 선택하세요. 이어서 조립합니다.
+            선택한 회차를 빈 폴더에 그대로 만듭니다. 현재 프로젝트와 보관소는 바꾸지 않으며, 조립한 폴더는 자동으로 등록하지 않습니다. 조립이 중간에 멈췄다면 같은 폴더를 선택하세요. 이어서 조립합니다.
           </div>
           <div id="assemble-form">
             <label class="form-row">
@@ -898,6 +902,10 @@
       </div>
     </div>
 
+    <script src="lang/en.js"></script>
+    <script src="lang/en-html.js"></script>
+    <script src="lang/en-main.js"></script>
+    <script src="i18n.js"></script>
     <script type="module" src="main.js"></script>
   </body>
 </html>

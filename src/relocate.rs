@@ -74,19 +74,19 @@ pub struct MoveOutcome {
 /// 저장소로 쓸 수 없는 위치를 거부한다. `new_root` 는 정규화된 경로여야 한다.
 pub fn validate_central_location(new_root: &Path, registered: &[PathBuf]) -> Result<()> {
     if is_inside_central_projects(new_root) {
-        return Err(anyhow!(
-            "선택한 폴더가 다른 보관소의 데이터 폴더(projects) 안에 있습니다. 다른 폴더를 선택하세요."
-        ));
+        return Err(anyhow!("{}", crate::tr!(
+            "선택한 폴더가 다른 보관소의 데이터 폴더(projects) 안에 있습니다. 다른 폴더를 선택하세요.", "The selected folder is inside the data folder (projects) of another storage. Choose a different folder."
+        )));
     }
     for project in registered {
         let Ok(project) = fs::canonicalize(project) else {
             continue;
         };
         if new_root.starts_with(&project) {
-            return Err(anyhow!(
-                "등록된 프로젝트 폴더 안은 보관소로 지정할 수 없습니다: {}",
+            return Err(anyhow!("{}", crate::tr!(
+                "등록된 프로젝트 폴더 안은 보관소로 지정할 수 없습니다: {}", "A folder inside a registered project cannot be used as the storage: {}",
                 project.display()
-            ));
+            )));
         }
     }
     Ok(())
@@ -142,7 +142,7 @@ fn disconnected_id(project: &Path) -> Option<String> {
 /// 링크와 설정, 원본은 바꾸지 않는다.
 pub fn plan_reconnect(new_root: &Path, registered: &[PathBuf]) -> Result<ReconnectPlan> {
     let root = fs::canonicalize(new_root)
-        .with_context(|| format!("선택한 폴더를 열 수 없습니다: {new_root:?}"))?;
+        .with_context(|| crate::tr!("선택한 폴더를 열 수 없습니다: {new_root:?}", "Cannot open the selected folder: {new_root:?}"))?;
     validate_central_location(&root, registered)?;
 
     let mut plan = ReconnectPlan {
@@ -185,7 +185,7 @@ type StorageInfo = (usize, Option<(u64, String)>, usize);
 fn inspect_storage(root: &Path, id: &str) -> Result<StorageInfo> {
     let storage = project_dir(root, id);
     if !is_project_storage(root, id) || !storage_exists(&storage) {
-        bail!("프로젝트 저장소가 아닙니다: {storage:?}");
+        bail!("{}", crate::tr!("프로젝트 저장소가 아닙니다: {storage:?}", "Not a project storage: {storage:?}"));
     }
     let store = SnapshotStore::new(storage.join("snapshots"));
     let count = store.list()?.len();
@@ -209,14 +209,14 @@ pub fn execute_reconnect(
 ) -> Result<()> {
     let plan = plan_reconnect(&approved.root, registered)?;
     if plan != *approved {
-        bail!("확인한 뒤 보관소나 프로젝트가 달라져 연결하지 않았습니다. 다시 확인하세요.");
+        bail!("{}", crate::tr!("확인한 뒤 보관소나 프로젝트가 달라져 연결하지 않았습니다. 다시 확인하세요.", "The storage or projects changed after the check, so nothing was connected. Check again."));
     }
     let only_location = plan.is_central_root && plan.unresolved.is_empty();
     if plan.projects.is_empty() && !only_location {
-        bail!("선택한 폴더에서 이어갈 수 있는 이력을 찾지 못했습니다.");
+        bail!("{}", crate::tr!("선택한 폴더에서 이어갈 수 있는 이력을 찾지 못했습니다.", "No history to continue was found in the selected folder."));
     }
     if !accept_missing && plan.projects.iter().any(|p| p.missing_data > 0) {
-        bail!("마지막 회차의 데이터 일부가 없어 별도 동의가 필요합니다.");
+        bail!("{}", crate::tr!("마지막 회차의 데이터 일부가 없어 별도 동의가 필요합니다.", "Some data of the last snapshot is missing, so separate consent is needed."));
     }
 
     let mut undo = Undo::default();
@@ -229,10 +229,10 @@ pub fn execute_reconnect(
     if let Err(error) = result {
         let failures = undo.rollback();
         if failures.is_empty() {
-            return Err(error.context("연결하지 못해 원래 상태로 되돌렸습니다"));
+            return Err(error.context(crate::lang::pick("연결하지 못해 원래 상태로 되돌렸습니다", "Could not connect, so the original state was restored")));
         }
-        return Err(error.context(format!(
-            "연결에 실패했고 일부는 되돌리지 못했습니다: {}",
+        return Err(error.context(crate::tr!(
+            "연결에 실패했고 일부는 되돌리지 못했습니다: {}", "Connecting failed and some changes could not be undone: {}",
             failures.join("; ")
         )));
     }
@@ -241,7 +241,7 @@ pub fn execute_reconnect(
 
 fn set_link(holder: &Path, id: &str, root: &Path, undo: &mut Undo) -> Result<()> {
     let old = ProjectLink::load(holder)?
-        .ok_or_else(|| anyhow!("링크 파일이 없습니다: {}", holder.display()))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("링크 파일이 없습니다: {}", "The link file does not exist: {}", holder.display())))?;
     let new = ProjectLink {
         project_id: id.to_string(),
         central_root: root.to_path_buf(),
@@ -308,10 +308,10 @@ pub fn plan_move(
     for (_, mut item) in found {
         let dest = project_dir(new_root, &item.id);
         if dest.exists() {
-            return Err(anyhow!(
-                "새 보관소에 같은 ID의 데이터가 이미 있어 이동할 수 없습니다: {}",
+            return Err(anyhow!("{}", crate::tr!(
+                "새 보관소에 같은 ID의 데이터가 이미 있어 이동할 수 없습니다: {}", "The new storage already has data with the same ID, so it cannot be moved: {}",
                 dest.display()
-            ));
+            )));
         }
 
         let mut candidates = registered.to_vec();
@@ -371,10 +371,10 @@ pub fn execute_move_with(
     if let Err(error) = apply(plan, new_root, force_copy, &mut undo).and_then(|_| commit()) {
         let failures = undo.rollback();
         if failures.is_empty() {
-            return Err(error.context("이동하지 못해 원래 상태로 되돌렸습니다"));
+            return Err(error.context(crate::lang::pick("이동하지 못해 원래 상태로 되돌렸습니다", "Could not move, so the original state was restored")));
         }
-        return Err(error.context(format!(
-            "이동에 실패했고 일부는 되돌리지 못했습니다: {}",
+        return Err(error.context(crate::tr!(
+            "이동에 실패했고 일부는 되돌리지 못했습니다: {}", "Moving failed and some changes could not be undone: {}",
             failures.join("; ")
         )));
     }
@@ -437,7 +437,7 @@ fn apply(plan: &MovePlan, new_root: &Path, force_copy: bool, undo: &mut Undo) ->
         let dest = project_dir(new_root, &item.id);
         // rename 은 빈 대상 폴더를 덮어쓸 수 있으므로 직전에 다시 확인한다.
         if dest.exists() {
-            return Err(anyhow!("대상 폴더가 이미 있습니다: {}", dest.display()));
+            return Err(anyhow!("{}", crate::tr!("대상 폴더가 이미 있습니다: {}", "The target folder already exists: {}", dest.display())));
         }
         let copied = force_copy || fs::rename(&src, &dest).is_err();
         if copied {
@@ -474,7 +474,7 @@ fn copy_verified(
     let name = dest
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("잘못된 대상 경로: {}", dest.display()))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("잘못된 대상 경로: {}", "Invalid target path: {}", dest.display())))?;
     let partial = dest.with_file_name(format!("{name}.partial-{}", Uuid::new_v4()));
     copy_verified_via(src, dest, &partial, on_progress)
 }
@@ -500,14 +500,14 @@ pub(crate) fn copy_verified_via(
                 // 큰 파일을 복사하는 동안에도 어떤 파일인지 보이도록 먼저 알린다.
                 on_progress(files, bytes, rel);
                 let copied = fs::copy(entry.path(), &target)
-                    .with_context(|| format!("복사 실패: {}", entry.path().display()))?;
+                    .with_context(|| crate::tr!("복사 실패: {}", "Copy failed: {}", entry.path().display()))?;
                 // 원본은 이동이 끝나면 지우므로 복사본이 디스크에 내려가 있어야 한다.
                 sync_copied(&target)?;
                 if !same_content(entry.path(), &target)? {
-                    return Err(anyhow!(
-                        "복사본이 원본과 다릅니다: {}",
+                    return Err(anyhow!("{}", crate::tr!(
+                        "복사본이 원본과 다릅니다: {}", "The copy differs from the original: {}",
                         entry.path().display()
-                    ));
+                    )));
                 }
                 files += 1;
                 bytes += copied;
@@ -572,7 +572,7 @@ fn add_source(
 ) -> Result<()> {
     if let Some(existing) = found.get(id) {
         if !same_dir(&existing.src_root, src_root) {
-            return Err(anyhow!("같은 ID의 데이터가 두 보관소에 있습니다: {id}"));
+            return Err(anyhow!("{}", crate::tr!("같은 ID의 데이터가 두 보관소에 있습니다: {id}", "Data with the same ID exists in both storages: {id}")));
         }
         return Ok(());
     }
@@ -613,7 +613,7 @@ pub(crate) fn measure(dir: &Path) -> Result<(u64, u64)> {
 }
 
 fn unsupported(path: &Path) -> anyhow::Error {
-    anyhow!("링크 등 지원하지 않는 항목이 있습니다: {}", path.display())
+    anyhow!("{}", crate::tr!("링크 등 지원하지 않는 항목이 있습니다: {}", "There are unsupported items such as links: {}", path.display()))
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -639,9 +639,9 @@ pub(crate) fn ensure_free(path: &Path, required: u64) -> Result<()> {
     }
     let free = free_bytes(path)?;
     if free < required {
-        return Err(anyhow!(
-            "새 보관소의 여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)"
-        ));
+        return Err(anyhow!("{}", crate::tr!(
+            "새 보관소의 여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)", "Not enough free space in the new storage (need {required} bytes, free {free} bytes)"
+        )));
     }
     Ok(())
 }
@@ -680,12 +680,12 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     };
     if ok == 0 {
         return Err(std::io::Error::last_os_error())
-            .with_context(|| format!("여유 공간 확인 실패: {}", path.display()));
+            .with_context(|| crate::tr!("여유 공간 확인 실패: {}", "Could not check free space: {}", path.display()));
     }
     Ok(available)
 }
 
 #[cfg(not(windows))]
 pub fn free_bytes(_path: &Path) -> Result<u64> {
-    Err(anyhow!("이 운영체제에서는 여유 공간을 확인할 수 없습니다"))
+    Err(anyhow!("{}", crate::tr!("이 운영체제에서는 여유 공간을 확인할 수 없습니다", "Free space cannot be checked on this operating system")))
 }

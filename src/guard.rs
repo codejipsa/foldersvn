@@ -60,7 +60,7 @@ fn match_key(raw: &str) -> Option<String> {
 /// 롤백이 중간에 멈춘 동안 보호 목록이 바뀌면 이어서 하거나 되돌릴 때 결과가 달라진다.
 pub(crate) fn ensure_no_pending_restore(storage_root: &Path) -> Result<()> {
     if crate::restore::PendingRestore::load(storage_root)?.is_some() {
-        bail!("중간에 멈춘 롤백이 있습니다. 이어서 롤백하거나 롤백 전으로 되돌린 뒤 다시 시도하세요.");
+        bail!("{}", crate::tr!("중간에 멈춘 롤백이 있습니다. 이어서 롤백하거나 롤백 전으로 되돌린 뒤 다시 시도하세요.", "A rollback stopped partway. Continue the rollback or return to the state before it, then try again."));
     }
     Ok(())
 }
@@ -74,14 +74,14 @@ impl GuardList {
     /// 저장한 사본을 읽거나 오류를 낸다. 사본이 있으면 멈춘 롤백도 이어서 하거나 되돌릴 수 있다.
     pub fn load(storage_root: &Path) -> Result<Self> {
         let p = Self::path_in(storage_root);
-        Ok(crate::central::durable::load_json_with_backup(&p, "복원 방지 목록")?.unwrap_or_default())
+        Ok(crate::central::durable::load_json_with_backup(&p, crate::lang::pick("복원 방지 목록", "restore protection list"))?.unwrap_or_default())
     }
 
     /// 프로젝트 밖을 가리키는 항목이 있거나 멈춘 롤백이 있으면 저장하지 않는다.
     pub fn save(&self, storage_root: &Path) -> Result<()> {
         for e in &self.entries {
             if normalize(&e.path).is_none() {
-                bail!("보호할 수 없는 경로입니다: {:?}", e.path);
+                bail!("{}", crate::tr!("보호할 수 없는 경로입니다: {:?}", "This path cannot be protected: {:?}", e.path));
             }
         }
         ensure_no_pending_restore(storage_root)?;

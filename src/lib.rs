@@ -11,6 +11,7 @@ pub mod compare;
 pub mod diff;
 pub mod events;
 pub mod guard;
+pub mod lang;
 pub mod metadata;
 pub mod notes;
 pub mod parallel;

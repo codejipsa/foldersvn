@@ -103,7 +103,7 @@ struct ChangedAfterScan;
 
 impl std::fmt::Display for ChangedAfterScan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("현재 상태를 저장한 뒤 바뀐 파일이라 그대로 두었습니다")
+        f.write_str(crate::lang::pick("현재 상태를 저장한 뒤 바뀐 파일이라 그대로 두었습니다", "This file changed after the current state was saved, so it was left as is"))
     }
 }
 
@@ -254,7 +254,7 @@ impl Scan {
     /// 읽지 못한 파일이 있으면 실패한다. 빠진 채로 저장하면 삭제된 파일로 기록된다.
     fn into_tree(self) -> Result<Tree> {
         if !self.unreadable.is_empty() {
-            bail!("읽을 수 없는 파일이 있습니다.\n{}", list_files(&self.unreadable));
+            bail!("{}", crate::tr!("읽을 수 없는 파일이 있습니다.\n{}", "Some files cannot be read.\n{}", list_files(&self.unreadable)));
         }
         Ok(self.tree)
     }
@@ -270,7 +270,7 @@ struct Restored {
 impl Restored {
     fn into_result(self) -> Result<usize> {
         if !self.failed.is_empty() {
-            bail!("일부 파일을 복원하지 못했습니다.\n{}", list_files(&self.failed));
+            bail!("{}", crate::tr!("일부 파일을 복원하지 못했습니다.\n{}", "Some files could not be restored.\n{}", list_files(&self.failed)));
         }
         Ok(self.written)
     }
@@ -375,14 +375,14 @@ impl Repo {
     pub fn init(project_root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(project_root.as_ref())?;
         if ProjectLink::path_in(&root).exists() {
-            return Err(anyhow!(
-                "이미 중앙 저장소에 연결된 프로젝트입니다: {:?}",
+            return Err(anyhow!("{}", crate::tr!(
+                "이미 중앙 저장소에 연결된 프로젝트입니다: {:?}", "This project is already linked to the central storage: {:?}",
                 ProjectLink::path_in(&root)
-            ));
+            )));
         }
         let foldersvn = root.join(FOLDERSVN_DIR);
         if foldersvn.exists() {
-            return Err(anyhow!("이미 초기화된 저장소입니다: {:?}", foldersvn));
+            return Err(anyhow!("{}", crate::tr!("이미 초기화된 저장소입니다: {:?}", "This storage is already initialized: {:?}", foldersvn)));
         }
         Self::write_fresh_storage(&foldersvn, &root)?;
         Self::open(&root)
@@ -416,9 +416,9 @@ impl Repo {
         if let Some(link) = ProjectLink::load(&root)? {
             let storage = project_dir(&link.central_root, &link.project_id);
             if !storage.exists() {
-                return Err(anyhow!(
-                    ".foldersvn-link 가 가리키는 중앙 저장소 경로가 존재하지 않습니다: {storage:?}"
-                ));
+                return Err(anyhow!("{}", crate::tr!(
+                    ".foldersvn-link 가 가리키는 중앙 저장소 경로가 존재하지 않습니다: {storage:?}", "The central storage path in .foldersvn-link does not exist: {storage:?}"
+                )));
             }
             return Self::open_at(root, storage);
         }
@@ -430,14 +430,14 @@ impl Repo {
         }
 
         // 3) 둘 다 없음 → 미초기화.
-        Err(anyhow!(
-            "초기화되지 않은 폴더입니다. 'foldersvn init' 먼저 실행하세요."
-        ))
+        Err(anyhow!("{}", crate::tr!(
+            "초기화되지 않은 폴더입니다. 'foldersvn init' 먼저 실행하세요.", "This folder is not initialized. Run 'foldersvn init' first."
+        )))
     }
 
     fn open_at(root: PathBuf, storage_root: PathBuf) -> Result<Self> {
         let config_bytes = fs::read(storage_root.join("config.json"))
-            .with_context(|| format!("config.json 읽기 실패: {storage_root:?}"))?;
+            .with_context(|| crate::tr!("config.json 읽기 실패: {storage_root:?}", "Failed to read config.json: {storage_root:?}"))?;
         let config: Config = serde_json::from_slice(&config_bytes)?;
         let epoch = cache_epoch(&root);
         Ok(Self {
@@ -465,7 +465,7 @@ impl Repo {
     /// 옮겨진 저장소를 예전 위치에 새로 만들지 않게 된다.
     pub fn policy(&self) -> Result<BackupPolicy> {
         if !storage_exists(&self.storage_root) {
-            bail!("보관소를 찾을 수 없습니다: {:?}", self.storage_root);
+            bail!("{}", crate::tr!("보관소를 찾을 수 없습니다: {:?}", "Cannot find the storage: {:?}", self.storage_root));
         }
         BackupPolicy::load(&self.storage_root)
     }
@@ -664,7 +664,7 @@ impl Repo {
             scan_cache::remove(&self.storage_root);
             tree = self.scan_with_cache()?.0;
             if !is_stored(&tree, false) {
-                bail!("저장한 백업 데이터를 찾을 수 없습니다: {:?}", self.storage_root);
+                bail!("{}", crate::tr!("저장한 백업 데이터를 찾을 수 없습니다: {:?}", "Cannot find the saved backup data: {:?}", self.storage_root));
             }
         }
         drop(known);
@@ -1086,7 +1086,7 @@ impl Repo {
         *self.mirror_cache.lock().unwrap() = Some((snap.id, snap.files.clone()));
 
         if !errors.is_empty() {
-            bail!("latest 복사본을 모두 갱신하지 못했습니다.\n{}", list_files(&errors));
+            bail!("{}", crate::tr!("latest 복사본을 모두 갱신하지 못했습니다.\n{}", "Could not update the whole latest copy.\n{}", list_files(&errors)));
         }
         Ok(())
     }
@@ -1115,7 +1115,7 @@ impl Repo {
         check: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<u64> {
         let dest = checked_target(base, rel)?;
-        let parent = dest.parent().context("상위 폴더가 없습니다")?;
+        let parent = dest.parent().context(crate::lang::pick("상위 폴더가 없습니다", "No parent folder"))?;
         create_dirs_below(base, parent)?;
         let tmp = temp_path(&dest);
         let written = (|| -> Result<u64> {
@@ -1138,7 +1138,7 @@ impl Repo {
             // 스냅샷을 읽지 못하면 기존 미러를 지우지 않는다.
             let latest = self.snapshots.latest()?;
             if latest.is_none() && !self.snapshots.list()?.is_empty() {
-                bail!("정상인 스냅샷이 없어 latest 복사본을 바꾸지 않았습니다.");
+                bail!("{}", crate::tr!("정상인 스냅샷이 없어 latest 복사본을 바꾸지 않았습니다.", "There is no healthy snapshot, so the latest copy was not changed."));
             }
             self.reset_mirror_state()?;
             let latest_dir = self.storage_root.join("latest");
@@ -1326,7 +1326,7 @@ impl Repo {
     ) -> Result<RollbackOutcome> {
         let target_note = self.snapshots.load(target_id)?.note;
         if resumed.is_none() && PendingRestore::load(&self.storage_root)?.is_some() {
-            bail!("중간에 멈춘 롤백이 있습니다. 먼저 이어서 롤백하거나 롤백 전으로 되돌리세요.");
+            bail!("{}", crate::tr!("중간에 멈춘 롤백이 있습니다. 먼저 이어서 롤백하거나 롤백 전으로 되돌리세요.", "A rollback stopped partway. Continue it first or return to the state before the rollback."));
         }
         if resumed.is_some() {
             self.remove_restore_temps();
@@ -1463,11 +1463,11 @@ impl Repo {
             let result = self.snapshot_if_changed_keeping_tree(note, true);
             *self.rehash_paths.lock().unwrap() = None;
             let (autosave_id, current) = result
-                .context("현재 상태를 저장하지 못해 복원을 중단했습니다. 원본 파일은 바꾸지 않았습니다.")?;
+                .context(crate::lang::pick("현재 상태를 저장하지 못해 복원을 중단했습니다. 원본 파일은 바꾸지 않았습니다.", "Could not save the current state, so the restore was stopped. Source files were not changed."))?;
             let saved = self
                 .snapshots
                 .latest()?
-                .ok_or_else(|| anyhow!("현재 상태를 저장한 스냅샷을 찾을 수 없습니다."))?;
+                .ok_or_else(|| anyhow!("{}", crate::tr!("현재 상태를 저장한 스냅샷을 찾을 수 없습니다.", "Cannot find the snapshot that saved the current state.")))?;
             Ok((autosave_id, saved, current))
         })
     }
@@ -1477,13 +1477,13 @@ impl Repo {
         let log = RestoreLog::load(foldersvn)?;
         let undo_hint = log.undo_target().map(|a| {
             match a.pre_rollback_ref.or(a.autosave_id) {
-                Some(id) => format!("#{} 롤백 취소 (보존 #{id})", a.target_id),
-                None => format!("#{} 롤백 취소", a.target_id),
+                Some(id) => crate::tr!("#{} 롤백 취소 (보존 #{id})", "Undo rollback to #{} (kept #{id})", a.target_id),
+                None => crate::tr!("#{} 롤백 취소", "Undo rollback to #{}", a.target_id),
             }
         });
         let redo_hint = log
             .redo_target()
-            .map(|a| format!("#{} 로 다시 롤백", a.target_id));
+            .map(|a| crate::tr!("#{} 로 다시 롤백", "Roll back to #{} again", a.target_id));
         let pending = PendingRestore::load(foldersvn)?;
         Ok(RestoreStatus {
             can_undo: log.can_undo() && pending.is_none(),
@@ -1517,7 +1517,7 @@ impl Repo {
                 deleted: 0,
                 failed: Vec::new(),
                 notice: Some(
-                    "롤백 직전 상태가 기록되지 않아 파일은 바꾸지 않았습니다. 되돌리기 기록만 한 칸 뒤로 옮겼습니다."
+                    crate::lang::pick("롤백 직전 상태가 기록되지 않아 파일은 바꾸지 않았습니다. 되돌리기 기록만 한 칸 뒤로 옮겼습니다.", "The state right before the rollback was not recorded, so files were not changed. Only the undo history moved back one step.")
                         .to_string(),
                 ),
             }));
@@ -1657,7 +1657,7 @@ impl Repo {
         let mut result = Restored::default();
         let skipped = |rel: &str, e: &anyhow::Error| {
             e.downcast_ref::<ChangedAfterScan>()
-                .map(|reason| format!("{rel} (건너뜀): {reason}"))
+                .map(|reason| crate::tr!("{rel} (건너뜀): {reason}", "{rel} (skipped): {reason}"))
         };
         for rel in &to_delete {
             let removed = checked_target(&self.root, rel).and_then(|path| {
@@ -1674,7 +1674,7 @@ impl Repo {
                 Ok(false) => {}
                 Err(e) => result
                     .failed
-                    .push(skipped(rel, &e).unwrap_or_else(|| format!("{rel} (삭제 실패): {e:#}"))),
+                    .push(skipped(rel, &e).unwrap_or_else(|| crate::tr!("{rel} (삭제 실패): {e:#}", "{rel} (delete failed): {e:#}"))),
             }
         }
         for rel in &delete_folders {
@@ -1692,7 +1692,7 @@ impl Repo {
                 Ok(())
             });
             if let Err(e) = removed {
-                result.failed.push(format!("{rel} (폴더 삭제 실패): {e:#}"));
+                result.failed.push(crate::tr!("{rel} (폴더 삭제 실패): {e:#}", "{rel} (folder delete failed): {e:#}"));
             }
         }
 
@@ -1721,13 +1721,13 @@ impl Repo {
                         amount.files += 1;
                         continue;
                     }
-                    result.failed.push(format!("{rel} (쓰기 실패): {e:#}"));
+                    result.failed.push(crate::tr!("{rel} (쓰기 실패): {e:#}", "{rel} (write failed): {e:#}"));
                     // 공간이 부족한데 계속하면 나머지 원본까지 빈 파일이 될 수 있다.
                     if is_storage_full(&e) {
                         let rest = to_write[i + 1..].iter();
                         result
                             .failed
-                            .extend(rest.map(|(rel, _)| format!("{rel}: 공간 부족으로 건너뜀")));
+                            .extend(rest.map(|(rel, _)| crate::tr!("{rel}: 공간 부족으로 건너뜀", "{rel}: skipped, not enough space")));
                         break;
                     }
                 }
@@ -1740,7 +1740,7 @@ impl Repo {
                 fs::create_dir_all(&path).with_context(|| format!("mkdir {path:?}"))
             });
             if let Err(e) = created {
-                result.failed.push(format!("{rel} (폴더 생성 실패): {e:#}"));
+                result.failed.push(crate::tr!("{rel} (폴더 생성 실패): {e:#}", "{rel} (folder create failed): {e:#}"));
             }
         }
 
@@ -1767,10 +1767,10 @@ impl Repo {
     ) -> Result<()> {
         let damaged_files = find_damaged_with(&self.objects, files, checked);
         if !damaged_files.is_empty() {
-            bail!(
-                "백업 데이터가 손상됐거나 없어 작업을 중단했습니다. 원본 파일은 바꾸지 않았습니다.\n{}",
+            bail!("{}", crate::tr!(
+                "백업 데이터가 손상됐거나 없어 작업을 중단했습니다. 원본 파일은 바꾸지 않았습니다.\n{}", "Backup data is damaged or missing, so the operation was stopped. Source files were not changed.\n{}",
                 list_files(&damaged_files)
-            );
+            ));
         }
         Ok(())
     }
@@ -1811,10 +1811,10 @@ impl Repo {
             }
         }
         if !unsaved.is_empty() {
-            bail!(
-                "현재 내용이 저장되지 않은 파일이 있어 복원을 중단했습니다. 원본 파일은 바꾸지 않았습니다.\n{}",
+            bail!("{}", crate::tr!(
+                "현재 내용이 저장되지 않은 파일이 있어 복원을 중단했습니다. 원본 파일은 바꾸지 않았습니다.\n{}", "The current contents of some files are not saved, so the restore was stopped. Source files were not changed.\n{}",
                 list_files(&unsaved)
-            );
+            ));
         }
         Ok(())
     }
@@ -1832,15 +1832,15 @@ impl Repo {
         let root = fs::canonicalize(project_root)?;
         let foldersvn = root.join(FOLDERSVN_DIR);
         if !foldersvn.exists() {
-            return Err(anyhow!(
-                "이전할 레거시 저장소가 없습니다: {foldersvn:?}"
-            ));
+            return Err(anyhow!("{}", crate::tr!(
+                "이전할 레거시 저장소가 없습니다: {foldersvn:?}", "There is no legacy storage to migrate: {foldersvn:?}"
+            )));
         }
         if ProjectLink::path_in(&root).exists() {
-            return Err(anyhow!(
-                "이미 중앙 저장소로 이전된 프로젝트입니다: {:?}",
+            return Err(anyhow!("{}", crate::tr!(
+                "이미 중앙 저장소로 이전된 프로젝트입니다: {:?}", "This project is already migrated to the central storage: {:?}",
                 ProjectLink::path_in(&root)
-            ));
+            )));
         }
         ensure_central_initialized(central_root)?;
 
@@ -1848,7 +1848,7 @@ impl Repo {
         let dest = project_dir(central_root, &project_id);
         if dest.exists() {
             // UUID v4 충돌은 사실상 불가능하지만 혹시 모를 상황 대비.
-            return Err(anyhow!("대상 디렉터리가 이미 존재합니다: {dest:?}"));
+            return Err(anyhow!("{}", crate::tr!("대상 디렉터리가 이미 존재합니다: {dest:?}", "The target folder already exists: {dest:?}")));
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
@@ -1876,7 +1876,7 @@ impl Repo {
             {
                 let _ = fs::remove_dir_all(&dest);
                 return Err(e.context(
-                    "중앙 저장소로 복사하지 못했습니다. 기존 저장소는 그대로 있습니다.",
+                    crate::lang::pick("중앙 저장소로 복사하지 못했습니다. 기존 저장소는 그대로 있습니다.", "Could not copy to the central storage. The existing storage is unchanged."),
                 ));
             }
             let linked = (|| -> Result<()> {
@@ -1898,14 +1898,14 @@ impl Repo {
                 if renamed {
                     // 이름을 되돌리지 못하면 데이터가 중앙 저장소 쪽에 남으므로 지우지 않는다.
                     if let Err(back) = fs::rename(&dest, &foldersvn) {
-                        return Err(e.context(format!(
-                            "연결 정보를 쓰지 못했고 저장소를 원래 위치로 되돌리지도 못했습니다. 저장소는 {dest:?} 에 있습니다: {back}"
+                        return Err(e.context(crate::tr!(
+                            "연결 정보를 쓰지 못했고 저장소를 원래 위치로 되돌리지도 못했습니다. 저장소는 {dest:?} 에 있습니다: {back}", "Could not write the link info, and could not move the storage back. The storage is at {dest:?}: {back}"
                         )));
                     }
                 } else {
                     let _ = fs::remove_dir_all(&dest);
                 }
-                return Err(e.context("연결 정보를 쓰지 못했습니다. 기존 저장소는 그대로 있습니다."));
+                return Err(e.context(crate::lang::pick("연결 정보를 쓰지 못했습니다. 기존 저장소는 그대로 있습니다.", "Could not write the link info. The existing storage is unchanged.")));
             }
             !renamed
         };
@@ -1913,9 +1913,9 @@ impl Repo {
         // 잠금 파일을 닫은 뒤에 지운다. 연결 파일이 이미 중앙 저장소를 가리키므로 이후에는 원본을
         // 쓰지 않는다.
         if copied && let Err(e) = fs::remove_dir_all(&foldersvn) {
-            bail!(
-                "중앙 저장소로 옮겼지만 기존 저장소 폴더를 지우지 못했습니다. 프로젝트는 중앙 저장소를 씁니다. 사용 중인 프로그램을 닫고 직접 지우세요: {foldersvn:?} ({e})"
-            );
+            bail!("{}", crate::tr!(
+                "중앙 저장소로 옮겼지만 기존 저장소 폴더를 지우지 못했습니다. 프로젝트는 중앙 저장소를 씁니다. 사용 중인 프로그램을 닫고 직접 지우세요: {foldersvn:?} ({e})", "Moved to the central storage, but could not delete the old storage folder. The project uses the central storage. Close programs using it and delete it yourself: {foldersvn:?} ({e})"
+            ));
         }
         Ok(project_id)
     }
@@ -1929,22 +1929,22 @@ impl Repo {
     ) -> Result<Self> {
         let root = fs::canonicalize(project_root)?;
         if ProjectLink::path_in(&root).exists() {
-            return Err(anyhow!(
-                "이미 중앙 저장소와 연결된 프로젝트입니다: {:?}",
+            return Err(anyhow!("{}", crate::tr!(
+                "이미 중앙 저장소와 연결된 프로젝트입니다: {:?}", "This project is already linked to the central storage: {:?}",
                 ProjectLink::path_in(&root)
-            ));
+            )));
         }
         if root.join(FOLDERSVN_DIR).exists() {
-            return Err(anyhow!(
-                "레거시 `.foldersvn/` 이 이미 존재합니다. migrate_to_central 을 사용하세요."
-            ));
+            return Err(anyhow!("{}", crate::tr!(
+                "레거시 `.foldersvn/` 이 이미 존재합니다. migrate_to_central 을 사용하세요.", "Legacy `.foldersvn/` already exists. Use migrate_to_central."
+            )));
         }
         ensure_central_initialized(central_root)?;
 
         let project_id = new_project_id();
         let storage = project_dir(central_root, &project_id);
         if storage.exists() {
-            return Err(anyhow!("대상 디렉터리가 이미 존재합니다: {storage:?}"));
+            return Err(anyhow!("{}", crate::tr!("대상 디렉터리가 이미 존재합니다: {storage:?}", "The target folder already exists: {storage:?}")));
         }
         fs::create_dir_all(&storage)?;
         Self::write_fresh_storage(&storage, &root)?;
@@ -1997,7 +1997,7 @@ impl Repo {
         let project_id = new_project_id();
         let storage = project_dir(central_root, &project_id);
         if storage.exists() {
-            return Err(anyhow!("대상 디렉터리가 이미 존재합니다: {storage:?}"));
+            return Err(anyhow!("{}", crate::tr!("대상 디렉터리가 이미 존재합니다: {storage:?}", "The target folder already exists: {storage:?}")));
         }
 
         let result = (|| -> Result<Self> {
@@ -2035,9 +2035,9 @@ impl Repo {
     ) -> Result<Self> {
         let storage = project_dir(central_root, project_id);
         if !storage.exists() {
-            return Err(anyhow!(
-                "중앙 저장소에 해당 프로젝트가 없습니다: {storage:?}"
-            ));
+            return Err(anyhow!("{}", crate::tr!(
+                "중앙 저장소에 해당 프로젝트가 없습니다: {storage:?}", "The project does not exist in the central storage: {storage:?}"
+            )));
         }
         let archive = Archive::open(&storage)?;
         let root = match archive.snapshots.latest()? {
@@ -2051,7 +2051,7 @@ impl Repo {
                     .into_result()?
             }
             None if archive.snapshots.list()?.is_empty() => prepare_empty_folder(dest_path)?,
-            None => bail!("정상인 스냅샷이 없어 복원할 수 없습니다."),
+            None => bail!("{}", crate::tr!("정상인 스냅샷이 없어 복원할 수 없습니다.", "There is no healthy snapshot to restore.")),
         };
         let repo = Self::open_at(root.clone(), storage)?;
         ProjectLink {
@@ -2184,7 +2184,7 @@ pub(crate) fn list_files(files: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     if files.len() > MAX_LISTED_FILES {
-        text.push_str(&format!("\n외 {}개", files.len() - MAX_LISTED_FILES));
+        text.push_str(&crate::tr!("\n외 {}개", "\nand {} more", files.len() - MAX_LISTED_FILES));
     }
     text
 }
@@ -2197,11 +2197,11 @@ pub(crate) fn checked_target(base: &Path, rel: &str) -> Result<PathBuf> {
         .map(|part| match part {
             // `:` 는 윈도우에서 파일의 대체 데이터 스트림을 가리킨다.
             Component::Normal(name) if !name.to_string_lossy().contains(':') => Ok(name),
-            _ => Err(anyhow!("허용되지 않는 경로입니다: {rel:?}")),
+            _ => Err(anyhow!("{}", crate::tr!("허용되지 않는 경로입니다: {rel:?}", "Path not allowed: {rel:?}"))),
         })
         .collect::<Result<Vec<_>>>()?;
     if parts.is_empty() {
-        bail!("허용되지 않는 경로입니다: {rel:?}");
+        bail!("{}", crate::tr!("허용되지 않는 경로입니다: {rel:?}", "Path not allowed: {rel:?}"));
     }
 
     let mut path = base.to_path_buf();
@@ -2209,7 +2209,7 @@ pub(crate) fn checked_target(base: &Path, rel: &str) -> Result<PathBuf> {
         path.push(part);
         match fs::symlink_metadata(&path) {
             Ok(md) if md.file_type().is_symlink() => {
-                bail!("링크된 경로에는 복원할 수 없습니다: {path:?}")
+                bail!("{}", crate::tr!("링크된 경로에는 복원할 수 없습니다: {path:?}", "Cannot restore to a linked path: {path:?}"))
             }
             Ok(_) => {}
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
@@ -2305,7 +2305,7 @@ fn copy_dir_verified(src: &Path, dst: &Path, skip: &[&str]) -> Result<()> {
         } else if ft.is_file() {
             copy_file_verified(&src_path, &dst_path)?;
         } else {
-            bail!("옮길 수 없는 항목이 있습니다(링크 등): {src_path:?}");
+            bail!("{}", crate::tr!("옮길 수 없는 항목이 있습니다(링크 등): {src_path:?}", "There are items that cannot be moved (links etc.): {src_path:?}"));
         }
     }
     sync_dir(dst);
@@ -2339,7 +2339,7 @@ fn copy_file_verified(src: &Path, dst: &Path) -> Result<()> {
     let copied_size = fs::metadata(dst).with_context(|| format!("metadata {dst:?}"))?.len();
     let copied_hash = ObjectStore::hash_file(dst)?;
     if copied_size != size || copied_hash != expected {
-        bail!("복사한 파일이 원본과 다릅니다: {dst:?}");
+        bail!("{}", crate::tr!("복사한 파일이 원본과 다릅니다: {dst:?}", "The copied file differs from the original: {dst:?}"));
     }
     Ok(())
 }

@@ -69,7 +69,7 @@ impl ObjectStore {
     /// 해시는 스냅샷 파일에서 읽은 값이므로 경로로 쓰기 전에 형식을 확인한다.
     fn checked_path(&self, hash: &str) -> Result<PathBuf> {
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!("잘못된 백업 데이터 해시: {hash:?}");
+            bail!("{}", crate::tr!("잘못된 백업 데이터 해시: {hash:?}", "Invalid backup data hash: {hash:?}"));
         }
         Ok(self.path_for(hash))
     }
@@ -204,9 +204,9 @@ impl ObjectStore {
             file.sync_all().map_err(store)?;
             let written = file.metadata().map_err(store)?.len();
             if written != size {
-                return Err(SaveFileError::Store(anyhow::anyhow!(
-                    "저장한 크기가 다릅니다: {tmp:?} ({written} / {size})"
-                )));
+                return Err(SaveFileError::Store(anyhow::anyhow!("{}", crate::tr!(
+                    "저장한 크기가 다릅니다: {tmp:?} ({written} / {size})", "Saved size differs: {tmp:?} ({written} / {size})"
+                ))));
             }
             let hash = hex::encode(hasher.finalize());
             let dest = self.path_for(&hash);
@@ -268,7 +268,7 @@ impl ObjectStore {
         let path = self.checked_path(hash)?;
         let bytes = fs::read(&path).with_context(|| format!("read {path:?}"))?;
         if Self::hash_of(&bytes) != hash {
-            bail!("백업 데이터 손상: {path:?}");
+            bail!("{}", crate::tr!("백업 데이터 손상: {path:?}", "Backup data is damaged: {path:?}"));
         }
         Ok(bytes)
     }
@@ -315,7 +315,7 @@ impl ObjectStore {
                 on_copied(size);
             }
             if hex::encode(hasher.finalize()) != hash {
-                bail!("백업 데이터 손상: {path:?}");
+                bail!("{}", crate::tr!("백업 데이터 손상: {path:?}", "Backup data is damaged: {path:?}"));
             }
             if durable {
                 file.sync_all().with_context(|| format!("sync {dest:?}"))?;
@@ -352,7 +352,7 @@ impl ObjectStore {
             size += n as u64;
         }
         if hex::encode(hasher.finalize()) != hash {
-            bail!("백업 데이터 손상: {path:?}");
+            bail!("{}", crate::tr!("백업 데이터 손상: {path:?}", "Backup data is damaged: {path:?}"));
         }
         Ok(size)
     }

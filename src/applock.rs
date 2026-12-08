@@ -39,7 +39,7 @@ fn hash_pin(salt: &str, pin: &str, iterations: u32) -> String {
 /// 숫자 4자리인지 확인한다.
 pub fn check_pin(pin: &str) -> Result<()> {
     if pin.len() != 4 || !pin.bytes().all(|b| b.is_ascii_digit()) {
-        bail!("잠금 번호는 숫자 4자리로 입력하세요.");
+        bail!("{}", crate::tr!("잠금 번호는 숫자 4자리로 입력하세요.", "Enter a 4-digit number for the lock PIN."));
     }
     Ok(())
 }
@@ -54,7 +54,7 @@ impl LockSettings {
         let path = Self::path_in(dir);
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("잠금 설정을 읽을 수 없습니다: {path:?}")),
+                .with_context(|| crate::tr!("잠금 설정을 읽을 수 없습니다: {path:?}", "Cannot read the lock settings: {path:?}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("read {path:?}")),
         }
@@ -86,7 +86,7 @@ impl LockSettings {
     /// 잠금을 켜거나 끄거나 자동 잠금 시간을 바꾼다. 번호가 있으면 `current` 가 맞아야 한다.
     pub fn change(&mut self, current: Option<&str>, enabled: bool, idle_minutes: u32) -> Result<()> {
         if enabled && !self.has_pin() {
-            bail!("잠금 번호를 먼저 정하세요.");
+            bail!("{}", crate::tr!("잠금 번호를 먼저 정하세요.", "Set a lock PIN first."));
         }
         self.require_current(current)?;
         self.enabled = enabled;
@@ -96,7 +96,7 @@ impl LockSettings {
 
     fn require_current(&self, current: Option<&str>) -> Result<()> {
         if self.has_pin() && !current.is_some_and(|pin| self.verify(pin)) {
-            bail!("지금 잠금 번호가 맞지 않습니다.");
+            bail!("{}", crate::tr!("지금 잠금 번호가 맞지 않습니다.", "The current lock PIN is incorrect."));
         }
         Ok(())
     }

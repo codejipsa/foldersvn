@@ -63,7 +63,7 @@ impl RestoreLog {
     /// 손상된 기록을 빈 기록으로 읽으면 되돌리기 기록이 말없이 사라지므로, 사본을 읽거나 오류를 낸다.
     pub fn load(foldersvn_dir: &Path) -> Result<Self> {
         let p = Self::path_in(foldersvn_dir);
-        Ok(durable::load_json_with_backup(&p, "롤백 되돌리기 기록")?.unwrap_or_default())
+        Ok(durable::load_json_with_backup(&p, crate::lang::pick("롤백 되돌리기 기록", "rollback undo history"))?.unwrap_or_default())
     }
 
     pub fn save(&self, foldersvn_dir: &Path) -> Result<()> {
@@ -181,7 +181,7 @@ impl PendingRestore {
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
-                .with_context(|| format!("롤백 진행 기록을 읽을 수 없습니다: {path:?}")),
+                .with_context(|| crate::tr!("롤백 진행 기록을 읽을 수 없습니다: {path:?}", "Cannot read the rollback progress record: {path:?}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e).with_context(|| format!("read {path:?}")),
         }

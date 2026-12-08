@@ -60,7 +60,7 @@ impl EventStore {
         }
         // 손상된 파일을 빈 목록으로 읽으면 다음 저장 때 기존 일정이 모두 사라진다.
         let bytes = fs::read(&p).with_context(|| format!("read {p:?}"))?;
-        serde_json::from_slice(&bytes).with_context(|| format!("일정 파일을 읽을 수 없습니다: {p:?}"))
+        serde_json::from_slice(&bytes).with_context(|| crate::tr!("일정 파일을 읽을 수 없습니다: {p:?}", "Cannot read the schedule file: {p:?}"))
     }
 
     pub fn save(&self, repo_root: &std::path::Path) -> Result<()> {

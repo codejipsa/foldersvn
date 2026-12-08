@@ -72,7 +72,7 @@ impl AssemblyOutcome {
     pub fn into_result(self) -> Result<PathBuf> {
         let missing = [self.skipped, self.failed].concat();
         if !missing.is_empty() {
-            bail!("일부 파일을 복원하지 못했습니다.\n{}", list_files(&missing));
+            bail!("{}", crate::tr!("일부 파일을 복원하지 못했습니다.\n{}", "Some files could not be restored.\n{}", list_files(&missing)));
         }
         Ok(self.dest)
     }
@@ -81,7 +81,7 @@ impl AssemblyOutcome {
 impl Archive {
     pub fn open(storage_root: &Path) -> Result<Self> {
         let storage_root = fs::canonicalize(storage_root)
-            .with_context(|| format!("저장소를 찾을 수 없습니다: {storage_root:?}"))?;
+            .with_context(|| crate::tr!("저장소를 찾을 수 없습니다: {storage_root:?}", "Cannot find the storage: {storage_root:?}"))?;
         Ok(Self {
             objects: ObjectStore::new(storage_root.join("objects")),
             snapshots: SnapshotStore::new(storage_root.join("snapshots")),
@@ -91,7 +91,7 @@ impl Archive {
 
     /// `project_id` 는 화면에서 받은 값이므로 경로로 쓰기 전에 형식을 확인한다.
     pub fn open_central(central_root: &Path, project_id: &str) -> Result<Self> {
-        let id = Uuid::parse_str(project_id).context("잘못된 프로젝트 번호입니다.")?;
+        let id = Uuid::parse_str(project_id).context(crate::lang::pick("잘못된 프로젝트 번호입니다.", "Invalid project ID."))?;
         Self::open(&project_dir(central_root, &id.hyphenated().to_string()))
     }
 
@@ -143,10 +143,10 @@ impl Archive {
         keep_out: &[PathBuf],
     ) -> Result<AssemblyOutcome> {
         if !plan.damaged.is_empty() && !skip_damaged {
-            bail!(
-                "백업 데이터가 손상됐거나 없는 파일이 있어 조립하지 않았습니다.\n{}",
+            bail!("{}", crate::tr!(
+                "백업 데이터가 손상됐거나 없는 파일이 있어 조립하지 않았습니다.\n{}", "Some files have damaged or missing backup data, so nothing was assembled.\n{}",
                 list_files(&plan.damaged)
-            );
+            ));
         }
         let snap = self.snapshots.load(plan.snapshot_id)?;
         // 하나라도 허용되지 않는 경로가 있으면 폴더를 만들기 전에 멈춘다.
@@ -202,7 +202,7 @@ impl Archive {
                 continue;
             }
             if storage_full {
-                outcome.failed.push(format!("{rel}: 공간 부족으로 건너뜀"));
+                outcome.failed.push(crate::tr!("{rel}: 공간 부족으로 건너뜀", "{rel}: skipped, not enough space"));
                 continue;
             }
             let done = amount.bytes;
@@ -215,7 +215,7 @@ impl Archive {
                     // 이 조립은 다 쓴 파일만 최종 이름으로 바꾸므로, 내용이 다른 파일은 멈춘 사이에
                     // 다른 프로그램이나 사람이 만든 것이다. 덮어쓰지 않고 빠진 항목으로 알린다.
                     if fs::symlink_metadata(&path).is_ok() {
-                        bail!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요");
+                        bail!("{}", crate::tr!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요", "A different file with the same name appeared while assembling was paused, so it was not overwritten. Move that file and continue again"));
                     }
                 }
                 if let Some(parent) = path.parent() {
@@ -231,7 +231,7 @@ impl Archive {
                     .and_then(|()| {
                         // 이어서 할 때 다른 파일을 덮어쓰지 않도록, 이름을 바꾸기 직전에도 확인한다.
                         if resume && fs::symlink_metadata(&path).is_ok() {
-                            bail!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요");
+                            bail!("{}", crate::tr!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요", "A different file with the same name appeared while assembling was paused, so it was not overwritten. Move that file and continue again"));
                         }
                         fs::rename(&tmp, &path).with_context(|| format!("rename {tmp:?}"))
                     })
@@ -259,7 +259,7 @@ impl Archive {
                 fs::create_dir_all(&path).with_context(|| format!("mkdir {path:?}"))
             });
             if let Err(e) = created {
-                outcome.failed.push(format!("{rel} (폴더): {e:#}"));
+                outcome.failed.push(crate::tr!("{rel} (폴더): {e:#}", "{rel} (folder): {e:#}"));
             }
         }
         progress::report(Phase::Assemble, &amount, "");
@@ -277,14 +277,14 @@ impl Archive {
         for dir in keep_out.iter().chain([&self.storage_root]) {
             // 없는 폴더 안에는 조립할 수 없으므로 검사하지 않아도 된다.
             if fs::canonicalize(dir).is_ok_and(|dir| root.starts_with(&dir)) {
-                bail!(
-                    "보관소나 등록된 프로젝트 안에는 조립할 수 없습니다. 다른 빈 폴더를 선택하거나 등록을 해제하세요: {root:?}"
-                );
+                bail!("{}", crate::tr!(
+                    "보관소나 등록된 프로젝트 안에는 조립할 수 없습니다. 다른 빈 폴더를 선택하거나 등록을 해제하세요: {root:?}", "Cannot assemble inside the storage or a registered project. Choose another empty folder or unregister the project: {root:?}"
+                ));
             }
         }
         let free = free_bytes(root)?;
         if free < required {
-            bail!("여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)");
+            bail!("{}", crate::tr!("여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)", "Not enough free space (need {required} bytes, free {free} bytes)"));
         }
         Ok(())
     }
@@ -327,7 +327,7 @@ pub(crate) fn prepare_empty_folder(dest: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dest).with_context(|| format!("mkdir {dest:?}"))?;
     let root = fs::canonicalize(dest)?;
     if fs::read_dir(&root)?.next().is_some() {
-        bail!("빈 폴더에만 복원할 수 있습니다: {root:?}");
+        bail!("{}", crate::tr!("빈 폴더에만 복원할 수 있습니다: {root:?}", "You can restore only into an empty folder: {root:?}"));
     }
     Ok(root)
 }

@@ -71,16 +71,17 @@ enum Commands {
 }
 
 fn main() -> Result<()> {
+    foldersvn::lang::set(foldersvn::lang::system_default());
     let cli = Cli::parse();
     match cli.command {
         Commands::Init { path } => {
             let repo = Repo::init(&path)?;
-            println!("초기화 완료: {:?}", repo.root.join(repo::FOLDERSVN_DIR));
+            println!("{}", foldersvn::tr!("초기화 완료: {:?}", "Initialized: {:?}", repo.root.join(repo::FOLDERSVN_DIR)));
         }
         Commands::Snap { note, path } => {
             let repo = Repo::open(&path)?;
             let id = repo.create_snapshot(&note)?;
-            println!("스냅샷 #{id} 저장");
+            println!("{}", foldersvn::tr!("스냅샷 #{id} 저장", "Saved snapshot #{id}"));
         }
         Commands::Watch { debounce, path } => {
             let repo = Repo::open(&path)?;
@@ -90,24 +91,24 @@ fn main() -> Result<()> {
             let repo = Repo::open(&path)?;
             let ids = repo.snapshots.list()?;
             if ids.is_empty() {
-                println!("스냅샷 없음. 'foldersvn snap' 으로 첫 스냅샷을 만드세요.");
+                println!("{}", foldersvn::tr!("스냅샷 없음. 'foldersvn snap' 으로 첫 스냅샷을 만드세요.", "No snapshots. Create the first one with 'foldersvn snap'."));
                 return Ok(());
             }
             for id in ids {
                 let snap = match repo.snapshots.try_load(id)? {
                     Loaded::Valid(snap) => snap,
                     Loaded::Damaged(_) => {
-                        println!("#{id:<4}  손상된 스냅샷");
+                        println!("{}", foldersvn::tr!("#{id:<4}  손상된 스냅샷", "#{id:<4}  damaged snapshot"));
                         continue;
                     }
                 };
-                println!(
-                    "#{:<4}  {}  {:>4}개 파일  {}",
+                println!("{}", foldersvn::tr!(
+                    "#{:<4}  {}  {:>4}개 파일  {}", "#{:<4}  {}  {:>4} files  {}",
                     snap.id,
                     snap.timestamp.format("%Y-%m-%d %H:%M:%S"),
                     snap.files.len(),
                     snap.note
-                );
+                ));
             }
         }
         Commands::Rollback { id, path } => {
@@ -115,24 +116,24 @@ fn main() -> Result<()> {
             // 화면과 같이 바꾸기 전 상태를 회차로 남기고 되돌리기 기록을 쌓는다.
             let outcome = repo.rollback_with_autosave(id)?;
             match outcome.autosave_id {
-                Some(saved) => println!("롤백 전 상태를 스냅샷 #{saved} 로 저장했습니다."),
-                None => println!("롤백 전 상태가 마지막 스냅샷과 같아 따로 저장하지 않았습니다."),
+                Some(saved) => println!("{}", foldersvn::tr!("롤백 전 상태를 스냅샷 #{saved} 로 저장했습니다.", "Saved the state before the rollback as snapshot #{saved}.")),
+                None => println!("{}", foldersvn::tr!("롤백 전 상태가 마지막 스냅샷과 같아 따로 저장하지 않았습니다.", "The state before the rollback matched the last snapshot, so it was not saved separately.")),
             }
             if let Some(notice) = &outcome.notice {
                 println!("{notice}");
             }
             if outcome.failed.is_empty() {
-                println!(
-                    "스냅샷 #{id} 로 복구했습니다 (쓴 파일 {}개, 지운 파일 {}개).",
+                println!("{}", foldersvn::tr!(
+                    "스냅샷 #{id} 로 복구했습니다 (쓴 파일 {}개, 지운 파일 {}개).", "Restored to snapshot #{id} ({} files written, {} files deleted).",
                     outcome.restored, outcome.deleted
-                );
+                ));
             } else {
-                eprintln!(
-                    "스냅샷 #{id} 로 일부만 복구했습니다 (쓴 파일 {}개, 지운 파일 {}개, 실패 {}개).",
+                eprintln!("{}", foldersvn::tr!(
+                    "스냅샷 #{id} 로 일부만 복구했습니다 (쓴 파일 {}개, 지운 파일 {}개, 실패 {}개).", "Partially restored to snapshot #{id} ({} files written, {} files deleted, {} failed).",
                     outcome.restored,
                     outcome.deleted,
                     outcome.failed.len()
-                );
+                ));
                 for line in &outcome.failed {
                     eprintln!("  {line}");
                 }
@@ -142,16 +143,16 @@ fn main() -> Result<()> {
         Commands::Show { id, path } => {
             let repo = Repo::open(&path)?;
             let snap = repo.snapshots.load(id)?;
-            println!("스냅샷 #{}", snap.id);
-            println!("시각  : {}", snap.timestamp.format("%Y-%m-%d %H:%M:%S"));
-            println!("설명  : {}", snap.note);
-            println!("부모  : {:?}", snap.parent);
-            println!("파일 수: {}", snap.files.len());
+            println!("{}", foldersvn::tr!("스냅샷 #{}", "Snapshot #{}", snap.id));
+            println!("{}", foldersvn::tr!("시각  : {}", "Time  : {}", snap.timestamp.format("%Y-%m-%d %H:%M:%S")));
+            println!("{}", foldersvn::tr!("설명  : {}", "Note  : {}", snap.note));
+            println!("{}", foldersvn::tr!("부모  : {:?}", "Parent: {:?}", snap.parent));
+            println!("{}", foldersvn::tr!("파일 수: {}", "Files : {}", snap.files.len()));
             if let Some(agent) = &snap.agent {
-                println!("에이전트: {agent}");
+                println!("{}", foldersvn::tr!("에이전트: {agent}", "Agent : {agent}"));
             }
             if let Some(cost) = snap.cost_usd {
-                println!("비용  : ${cost:.4}");
+                println!("{}", foldersvn::tr!("비용  : ${cost:.4}", "Cost  : ${cost:.4}"));
             }
             println!();
             for (rel, hash) in &snap.files {
@@ -166,23 +167,23 @@ fn main() -> Result<()> {
             }
             if !canon.join(repo::FOLDERSVN_DIR).exists() {
                 Repo::init(&canon)?;
-                println!("저장소 자동 초기화: {canon:?}");
+                println!("{}", foldersvn::tr!("저장소 자동 초기화: {canon:?}", "Storage initialized automatically: {canon:?}"));
             }
             let mut reg = Registry::load()?;
             if reg.add(&canon)? {
-                println!("등록됨: {canon:?}");
+                println!("{}", foldersvn::tr!("등록됨: {canon:?}", "Registered: {canon:?}"));
             } else {
-                println!("이미 등록된 프로젝트: {canon:?}");
+                println!("{}", foldersvn::tr!("이미 등록된 프로젝트: {canon:?}", "Already registered: {canon:?}"));
             }
         }
         Commands::Unregister { path } => {
             let mut reg = Registry::load()?;
             let registered = reg.projects.len();
             match reg.remove(&path) {
-                Ok(_) => println!("등록을 해제했습니다: {}", path.display()),
+                Ok(_) => println!("{}", foldersvn::tr!("등록을 해제했습니다: {}", "Unregistered: {}", path.display())),
                 Err(e) if reg.projects.len() == registered => {
-                    eprintln!("등록된 프로젝트가 아니어서 해제하지 않았습니다: {}", path.display());
-                    eprintln!("등록된 목록은 'foldersvn projects' 로 확인하세요. ({e:#})");
+                    eprintln!("{}", foldersvn::tr!("등록된 프로젝트가 아니어서 해제하지 않았습니다: {}", "Not a registered project, so nothing was unregistered: {}", path.display()));
+                    eprintln!("{}", foldersvn::tr!("등록된 목록은 'foldersvn projects' 로 확인하세요. ({e:#})", "See registered projects with 'foldersvn projects'. ({e:#})"));
                     std::process::exit(1);
                 }
                 Err(e) => return Err(e),
@@ -191,7 +192,7 @@ fn main() -> Result<()> {
         Commands::Projects => {
             let reg = Registry::load()?;
             if reg.projects.is_empty() {
-                println!("등록된 프로젝트 없음. 'foldersvn register <path>' 로 추가하세요.");
+                println!("{}", foldersvn::tr!("등록된 프로젝트 없음. 'foldersvn register <path>' 로 추가하세요.", "No registered projects. Add one with 'foldersvn register <path>'."));
                 return Ok(());
             }
             for (i, p) in reg.projects.iter().enumerate() {

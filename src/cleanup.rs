@@ -93,14 +93,14 @@ impl Repo {
     fn compute_delete_plan(&self, ids: BTreeSet<u64>) -> Result<(DeletePlan, Snapshot)> {
         crate::store_backup::ensure_not_running(self.storage_root())?;
         if PendingRestore::load(self.storage_root())?.is_some() {
-            bail!("중간에 멈춘 롤백이 있어 회차를 삭제할 수 없습니다. 먼저 이어서 하거나 롤백 전으로 되돌리세요.");
+            bail!("{}", crate::tr!("중간에 멈춘 롤백이 있어 회차를 삭제할 수 없습니다. 먼저 이어서 하거나 롤백 전으로 되돌리세요.", "A rollback stopped partway, so snapshots cannot be deleted. Continue it first or return to the state before the rollback."));
         }
         if self.policy()?.awaiting_baseline {
-            bail!("최초 확정 전에는 회차를 삭제할 수 없습니다. 정리 화면에서 필요 없는 파일을 빼세요.");
+            bail!("{}", crate::tr!("최초 확정 전에는 회차를 삭제할 수 없습니다. 정리 화면에서 필요 없는 파일을 빼세요.", "Snapshots cannot be deleted before the baseline. Remove unneeded files on the cleanup screen."));
         }
         let all = self.snapshots.list()?;
         if let Some(id) = ids.iter().find(|id| !all.contains(id)) {
-            bail!("회차 #{id} 이 없습니다.");
+            bail!("{}", crate::tr!("회차 #{id} 이 없습니다.", "Snapshot #{id} does not exist."));
         }
 
         let mut amount = Amount {
@@ -137,15 +137,15 @@ impl Repo {
         progress::report(Phase::Check, &amount, "");
 
         let Some(latest) = latest else {
-            bail!("정상인 회차가 없어 삭제할 수 없습니다.");
+            bail!("{}", crate::tr!("정상인 회차가 없어 삭제할 수 없습니다.", "There is no healthy snapshot, so nothing can be deleted."));
         };
         // 최신 정상 회차보다 새로운 손상된 회차를 지우면 그 회차의 데이터까지 정리되므로,
         // 현재 상태가 새 회차로 저장된 뒤에만 지울 수 있게 한다.
         let Some(base_id) = base_id.filter(|_| ids.range(latest.id..).next().is_none()) else {
-            bail!(
-                "최신 정상 회차(#{})와 그 뒤의 회차는 삭제할 수 없습니다.",
+            bail!("{}", crate::tr!(
+                "최신 정상 회차(#{})와 그 뒤의 회차는 삭제할 수 없습니다.", "The latest healthy snapshot (#{}) and later snapshots cannot be deleted.",
                 latest.id
-            );
+            ));
         };
 
         let lost_files = removed
@@ -196,10 +196,10 @@ impl Repo {
         // 최신 회차의 데이터는 확인 화면에서 모두 검사했으므로 다시 읽지 않는다.
         let (plan, _) = self.compute_delete_plan(approved.ids.clone())?;
         if !plan.is_within(approved) {
-            bail!("확인한 뒤 회차나 파일이 달라져 삭제하지 않았습니다. 내용을 다시 확인하세요.");
+            bail!("{}", crate::tr!("확인한 뒤 회차나 파일이 달라져 삭제하지 않았습니다. 내용을 다시 확인하세요.", "Snapshots or files changed after the check, so nothing was deleted. Check the contents again."));
         }
         if !accept_loss && !(plan.lost_files.is_empty() && approved.damaged.is_empty()) {
-            bail!("되살릴 수 없게 되는 파일이나 손상된 파일이 있어 별도 동의가 필요합니다.");
+            bail!("{}", crate::tr!("되살릴 수 없게 되는 파일이나 손상된 파일이 있어 별도 동의가 필요합니다.", "Some files would become unrecoverable or are damaged, so separate consent is needed."));
         }
 
         // 회차를 지우기 전에 저장해야 중단돼도 번호를 다시 쓰지 않고, 지워진 데이터를 가리키는
@@ -225,18 +225,18 @@ impl Repo {
                 }
                 Err(e) => outcome
                     .warnings
-                    .push(format!("회차 #{id} 을 지우지 못했습니다: {e:#}")),
+                    .push(crate::tr!("회차 #{id} 을 지우지 못했습니다: {e:#}", "Could not delete snapshot #{id}: {e:#}")),
             }
         }
         let deleted: BTreeSet<u64> = outcome.deleted.iter().copied().collect();
         if let Err(e) = self.forget_snapshot_notes(&deleted) {
             outcome
                 .warnings
-                .push(format!("삭제한 회차의 메모를 정리하지 못했습니다: {e:#}"));
+                .push(crate::tr!("삭제한 회차의 메모를 정리하지 못했습니다: {e:#}", "Could not clean up the notes of deleted snapshots: {e:#}"));
         }
         if let Err(e) = self.remove_unused_objects(&mut outcome) {
-            outcome.warnings.push(format!(
-                "백업 데이터를 정리하지 못했습니다. 다음에 다시 정리할 수 있습니다: {e:#}"
+            outcome.warnings.push(crate::tr!(
+                "백업 데이터를 정리하지 못했습니다. 다음에 다시 정리할 수 있습니다: {e:#}", "Could not clean up backup data. You can clean it up again later: {e:#}"
             ));
         }
         Ok(outcome)
@@ -246,8 +246,8 @@ impl Repo {
     fn remove_unused_objects(&self, outcome: &mut DeleteOutcome) -> Result<()> {
         let references = self.references()?;
         if !references.damaged.is_empty() {
-            outcome.warnings.push(format!(
-                "손상된 회차({})가 남아 있어 백업 데이터는 지우지 않았습니다.",
+            outcome.warnings.push(crate::tr!(
+                "손상된 회차({})가 남아 있어 백업 데이터는 지우지 않았습니다.", "Damaged snapshots ({}) remain, so backup data was not deleted.",
                 id_list(&references.damaged)
             ));
             return Ok(());
@@ -258,7 +258,7 @@ impl Repo {
         if failed > 0 {
             outcome
                 .warnings
-                .push(format!("백업 데이터 {failed}개를 지우지 못했습니다."));
+                .push(crate::tr!("백업 데이터 {failed}개를 지우지 못했습니다.", "Could not delete {failed} backup data files."));
         }
         Ok(())
     }
@@ -271,7 +271,7 @@ impl Repo {
         let ids = self.snapshots.list()?;
         if ids.is_empty() {
             // 보관소 연결이 끊겨도 목록이 비어 보일 수 있다.
-            bail!("회차 목록이 비어 있습니다.");
+            bail!("{}", crate::tr!("회차 목록이 비어 있습니다.", "The snapshot list is empty."));
         }
         for id in ids {
             match self.snapshots.try_load(id)? {
@@ -314,7 +314,7 @@ impl Repo {
                 .sum();
             let free = free_bytes(self.storage_root())?;
             if free < required {
-                bail!("여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)");
+                bail!("{}", crate::tr!("여유 공간이 부족합니다 (필요 {required} 바이트, 여유 {free} 바이트)", "Not enough free space (need {required} bytes, free {free} bytes)"));
             }
             policy.mirror_disabled = false;
             policy.save(self.storage_root())?;
@@ -330,7 +330,7 @@ impl Repo {
         let dir = self.mirror_dir();
         let exists = match fs::symlink_metadata(&dir) {
             Ok(md) if md.is_dir() && !md.file_type().is_symlink() => true,
-            Ok(_) => bail!("latest 가 일반 폴더가 아니어서 지우지 않았습니다: {dir:?}"),
+            Ok(_) => bail!("{}", crate::tr!("latest 가 일반 폴더가 아니어서 지우지 않았습니다: {dir:?}", "latest is not a regular folder, so it was not deleted: {dir:?}")),
             Err(e) if e.kind() == ErrorKind::NotFound => false,
             Err(e) => return Err(e).with_context(|| format!("metadata {dir:?}")),
         };
@@ -339,9 +339,9 @@ impl Repo {
             let newest = self.snapshots.list()?.last().copied();
             match self.snapshots.latest()? {
                 Some(latest) if Some(latest.id) == newest => self.repair_from_mirror(&latest)?,
-                _ => bail!(
-                    "최신 회차를 읽을 수 없어 latest 복사본을 지우지 않았습니다. 새 회차가 저장된 뒤 다시 시도하세요."
-                ),
+                _ => bail!("{}", crate::tr!(
+                    "최신 회차를 읽을 수 없어 latest 복사본을 지우지 않았습니다. 새 회차가 저장된 뒤 다시 시도하세요.", "Cannot read the latest snapshot, so the latest copy was not deleted. Try again after a new snapshot is saved."
+                )),
             }
         }
 
@@ -362,7 +362,7 @@ impl Repo {
         }
         let (freed, failed) = remove_files(&files);
         if failed > 0 {
-            bail!("latest 복사본을 껐지만 파일 {failed}개를 지우지 못했습니다. 사용 중인 프로그램을 닫고 다시 지우세요.");
+            bail!("{}", crate::tr!("latest 복사본을 껐지만 파일 {failed}개를 지우지 못했습니다. 사용 중인 프로그램을 닫고 다시 지우세요.", "The latest copy was turned off, but {failed} files could not be deleted. Close programs using them and delete again."));
         }
         fs::remove_dir_all(&dir).with_context(|| format!("remove {dir:?}"))?;
         Ok(freed)
@@ -384,9 +384,9 @@ impl Repo {
                 let stored = self
                     .objects
                     .save_file_verified(&path)
-                    .with_context(|| format!("손상된 백업 데이터를 고치지 못했습니다: {rel}"))?;
+                    .with_context(|| crate::tr!("손상된 백업 데이터를 고치지 못했습니다: {rel}", "Could not repair damaged backup data: {rel}"))?;
                 if stored != hash {
-                    bail!("손상된 백업 데이터를 고치지 못했습니다: {rel}");
+                    bail!("{}", crate::tr!("손상된 백업 데이터를 고치지 못했습니다: {rel}", "Could not repair damaged backup data: {rel}"));
                 }
             }
         }

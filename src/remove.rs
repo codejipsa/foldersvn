@@ -50,8 +50,8 @@ pub fn plan_removal_with(
     registered: &[PathBuf],
 ) -> Result<RemovalPlan> {
     let root = fs::canonicalize(project_root).with_context(|| {
-        format!(
-            "프로젝트 폴더를 찾을 수 없어 백업 데이터 위치를 확인할 수 없습니다: {}",
+        crate::tr!(
+            "프로젝트 폴더를 찾을 수 없어 백업 데이터 위치를 확인할 수 없습니다: {}", "Cannot find the project folder, so the backup data location cannot be checked: {}",
             project_root.display()
         )
     })?;
@@ -66,10 +66,10 @@ pub fn plan_removal_with(
                 if let Ok(Some(other_link)) = ProjectLink::load(&other)
                     && other_link.project_id.eq_ignore_ascii_case(&link.project_id)
                 {
-                    bail!(
-                        "다른 등록 프로젝트가 같은 백업 데이터를 쓰고 있어 지우지 않습니다: {}",
+                    bail!("{}", crate::tr!(
+                        "다른 등록 프로젝트가 같은 백업 데이터를 쓰고 있어 지우지 않습니다: {}", "Another registered project uses the same backup data, so it is not deleted: {}",
                         other.display()
-                    );
+                    ));
                 }
             }
             (storage, Some(ProjectLink::path_in(&root)))
@@ -81,12 +81,12 @@ pub fn plan_removal_with(
         }
     };
     if !storage_exists(&storage) {
-        bail!("백업 데이터 폴더가 아닙니다: {}", storage.display());
+        bail!("{}", crate::tr!("백업 데이터 폴더가 아닙니다: {}", "Not a backup data folder: {}", storage.display()));
     }
 
     let repo = Repo::open(&root)?;
     repo.ensure_no_pending_restore()
-        .context("멈춘 롤백이 있어 백업 데이터를 지우지 않습니다. 롤백을 이어서 하거나 되돌린 뒤 다시 시도하세요")?;
+        .context(crate::lang::pick("멈춘 롤백이 있어 백업 데이터를 지우지 않습니다. 롤백을 이어서 하거나 되돌린 뒤 다시 시도하세요", "A rollback stopped partway, so the backup data is not deleted. Continue the rollback or undo it, then try again"))?;
     let snapshots = repo.snapshots.list()?.len();
     let marks = repo
         .list_marks()
@@ -109,25 +109,25 @@ pub fn plan_removal_with(
 /// 연결 파일이 가리키는 폴더가 설정된 보관소의 `projects/{uuid}` 바로 아래인지 확인한다.
 fn central_storage(link: &ProjectLink, central_root: Option<&Path>) -> Result<PathBuf> {
     uuid::Uuid::parse_str(&link.project_id)
-        .map_err(|_| anyhow!("{LINK_FILE} 의 프로젝트 번호가 올바르지 않습니다: {}", link.project_id))?;
+        .map_err(|_| anyhow!("{}", crate::tr!("{LINK_FILE} 의 프로젝트 번호가 올바르지 않습니다: {}", "The project ID in {LINK_FILE} is invalid: {}", link.project_id)))?;
     let configured = central_root
-        .ok_or_else(|| anyhow!("보관소가 설정되어 있지 않아 백업 데이터를 지우지 않습니다."))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("보관소가 설정되어 있지 않아 백업 데이터를 지우지 않습니다.", "The storage is not set, so the backup data is not deleted.")))?;
     let configured = fs::canonicalize(configured)
-        .with_context(|| format!("보관소를 찾을 수 없습니다: {}", configured.display()))?;
+        .with_context(|| crate::tr!("보관소를 찾을 수 없습니다: {}", "Cannot find the storage: {}", configured.display()))?;
     let linked = fs::canonicalize(&link.central_root).ok();
     if linked.as_ref() != Some(&configured) {
-        bail!(
-            "이 프로젝트는 지금 설정된 보관소({})가 아닌 곳({})에 연결되어 있어 지우지 않습니다.",
+        bail!("{}", crate::tr!(
+            "이 프로젝트는 지금 설정된 보관소({})가 아닌 곳({})에 연결되어 있어 지우지 않습니다.", "This project is not linked to the current storage ({}) but to another place ({}), so it is not deleted.",
             configured.display(),
             link.central_root.display()
-        );
+        ));
     }
     let projects = configured.join(PROJECTS_SUBDIR);
     let storage = projects.join(&link.project_id);
     ensure_real_dir(&storage)?;
     let canon = fs::canonicalize(&storage)?;
     if canon.parent() != Some(fs::canonicalize(&projects)?.as_path()) {
-        bail!("보관소 밖의 폴더라 지우지 않습니다: {}", storage.display());
+        bail!("{}", crate::tr!("보관소 밖의 폴더라 지우지 않습니다: {}", "The folder is outside the storage, so it is not deleted: {}", storage.display()));
     }
     Ok(canon)
 }
@@ -135,9 +135,9 @@ fn central_storage(link: &ProjectLink, central_root: Option<&Path>) -> Result<Pa
 /// 바로가기(심볼릭 링크·정션)가 아닌 실제 폴더인지 확인한다.
 fn ensure_real_dir(path: &Path) -> Result<()> {
     let md = fs::symlink_metadata(path)
-        .with_context(|| format!("백업 데이터 폴더를 찾을 수 없습니다: {}", path.display()))?;
+        .with_context(|| crate::tr!("백업 데이터 폴더를 찾을 수 없습니다: {}", "Cannot find the backup data folder: {}", path.display()))?;
     if !md.is_dir() || md.file_type().is_symlink() || is_reparse_point(&md) {
-        bail!("백업 데이터 폴더가 일반 폴더가 아니라 지우지 않습니다: {}", path.display());
+        bail!("{}", crate::tr!("백업 데이터 폴더가 일반 폴더가 아니라 지우지 않습니다: {}", "The backup data folder is not a regular folder, so it is not deleted: {}", path.display()));
     }
     Ok(())
 }
@@ -177,10 +177,10 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
     let current = plan_removal_with_same_target(plan)?;
     let parent = current
         .parent()
-        .ok_or_else(|| anyhow!("백업 데이터 폴더의 위치가 올바르지 않습니다"))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("백업 데이터 폴더의 위치가 올바르지 않습니다", "The location of the backup data folder is invalid")))?;
     let name = current
         .file_name()
-        .ok_or_else(|| anyhow!("백업 데이터 폴더의 이름이 올바르지 않습니다"))?
+        .ok_or_else(|| anyhow!("{}", crate::tr!("백업 데이터 폴더의 이름이 올바르지 않습니다", "The name of the backup data folder is invalid")))?
         .to_string_lossy()
         .to_string();
     let mut deleting = parent.join(format!("{name}{DELETING_SUFFIX}"));
@@ -190,7 +190,7 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
         deleting = parent.join(format!("{name}{DELETING_SUFFIX}{n}"));
     }
     fs::rename(&current, &deleting).with_context(|| {
-        "백업 데이터를 쓰고 있는 프로그램이 있어 지우지 못했습니다. 탐색기 창이나 다른 프로그램을 닫고 다시 시도하세요"
+        crate::lang::pick("백업 데이터를 쓰고 있는 프로그램이 있어 지우지 못했습니다. 탐색기 창이나 다른 프로그램을 닫고 다시 시도하세요", "A program is using the backup data, so it could not be deleted. Close File Explorer windows or other programs and try again")
     })?;
 
     let mut outcome = RemovalOutcome::default();
@@ -198,8 +198,8 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
         && let Err(e) = fs::remove_file(link)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        outcome.warnings.push(format!(
-            "프로젝트 폴더의 연결 파일을 지우지 못했습니다. 직접 지우세요: {} ({e})",
+        outcome.warnings.push(crate::tr!(
+            "프로젝트 폴더의 연결 파일을 지우지 못했습니다. 직접 지우세요: {} ({e})", "Could not delete the link file in the project folder. Delete it yourself: {} ({e})",
             link.display()
         ));
     }
@@ -208,8 +208,8 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
     let (freed, error) = delete_with_progress(&deleting, plan);
     outcome.freed_bytes = freed;
     if let Some(e) = error {
-        outcome.warnings.push(format!(
-            "백업 데이터 일부를 지우지 못했습니다. 이 폴더를 직접 지우세요: {} ({e})",
+        outcome.warnings.push(crate::tr!(
+            "백업 데이터 일부를 지우지 못했습니다. 이 폴더를 직접 지우세요: {} ({e})", "Could not delete some backup data. Delete this folder yourself: {} ({e})",
             deleting.display()
         ));
     }
@@ -257,7 +257,7 @@ fn delete_with_progress(dir: &Path, plan: &RemovalPlan) -> (u64, Option<String>)
     }
     report(Phase::Clean, &amount, "");
     let freed = if dir.exists() { amount.bytes } else { plan.bytes.max(amount.bytes) };
-    (freed, if dir.exists() { error.or(Some("폴더가 남아 있습니다".into())) } else { None })
+    (freed, if dir.exists() { error.or(Some(crate::lang::pick("폴더가 남아 있습니다", "The folder still remains").into())) } else { None })
 }
 
 /// 확인한 뒤 연결이 바뀌었으면 지우지 않는다.
@@ -277,7 +277,7 @@ fn plan_removal_with_same_target(plan: &RemovalPlan) -> Result<PathBuf> {
     };
     let same = fs::canonicalize(&storage).ok() == fs::canonicalize(&plan.storage).ok();
     if !same || plan.link.is_some() != ProjectLink::path_in(&plan.project_root).exists() {
-        bail!("확인한 뒤 백업 데이터 위치가 바뀌어 지우지 않았습니다. 다시 시도하세요.");
+        bail!("{}", crate::tr!("확인한 뒤 백업 데이터 위치가 바뀌어 지우지 않았습니다. 다시 시도하세요.", "The backup data location changed after the check, so nothing was deleted. Try again."));
     }
     Ok(storage)
 }

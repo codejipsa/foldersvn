@@ -96,18 +96,18 @@ fn checked_rel(path: &str) -> Result<Vec<String>> {
             Component::Normal(name) if !name.to_string_lossy().contains(':') => {
                 parts.push(name.to_string_lossy().into_owned());
             }
-            _ => bail!("메모를 달 수 없는 경로입니다: {path:?}"),
+            _ => bail!("{}", crate::tr!("메모를 달 수 없는 경로입니다: {path:?}", "Cannot attach a note to this path: {path:?}")),
         }
     }
     if parts.is_empty() {
-        bail!("메모를 달 수 없는 경로입니다: {path:?}");
+        bail!("{}", crate::tr!("메모를 달 수 없는 경로입니다: {path:?}", "Cannot attach a note to this path: {path:?}"));
     }
     Ok(parts)
 }
 
 fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T> {
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("메모 파일을 읽을 수 없습니다: {path:?}")),
+        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| crate::tr!("메모 파일을 읽을 수 없습니다: {path:?}", "Cannot read the note file: {path:?}")),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e).with_context(|| format!("read {path:?}")),
     }
@@ -229,7 +229,7 @@ impl Repo {
         let parts = checked_rel(path)?;
         let text = text.trim();
         if text.chars().count() > MAX_NOTE_CHARS {
-            bail!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.");
+            bail!("{}", crate::tr!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.", "A note can be up to {MAX_NOTE_CHARS} characters."));
         }
         let body = (!text.is_empty()).then(|| NoteBody {
             text: text.to_string(),
@@ -242,7 +242,7 @@ impl Repo {
                 // 제외하거나 백업하지 않는 폴더의 메모 파일은 목록에 보이지 않는다.
                 let excluded = self.policy()?.filter();
                 if excluded.matches(&rel) || self.is_ignored_path(Path::new(&rel)) {
-                    bail!("백업하지 않는 항목에는 공유 메모를 달 수 없습니다. 개인 메모로 쓰세요.");
+                    bail!("{}", crate::tr!("백업하지 않는 항목에는 공유 메모를 달 수 없습니다. 개인 메모로 쓰세요.", "Items that are not backed up cannot have a shared note. Use a personal note."));
                 }
             }
             let shared_body = if shared { body.clone() } else { None };
@@ -271,13 +271,13 @@ impl Repo {
         for part in &dir {
             dir_path.push(part);
             if fs::symlink_metadata(&dir_path).is_ok_and(|md| md.file_type().is_symlink()) {
-                bail!("링크된 폴더에는 메모를 저장할 수 없습니다: {dir_path:?}");
+                bail!("{}", crate::tr!("링크된 폴더에는 메모를 저장할 수 없습니다: {dir_path:?}", "Notes cannot be saved in a linked folder: {dir_path:?}"));
             }
         }
         let file_path = dir_path.join(NOTES_FILE);
         if !dir_path.is_dir() {
             if body.is_some() {
-                bail!("지금 폴더에 없는 항목에는 공유 메모를 달 수 없습니다. 개인 메모로 쓰세요.");
+                bail!("{}", crate::tr!("지금 폴더에 없는 항목에는 공유 메모를 달 수 없습니다. 개인 메모로 쓰세요.", "Items that are not in the folder now cannot have a shared note. Use a personal note."));
             }
             return Ok(());
         }
@@ -390,11 +390,11 @@ impl Repo {
     pub fn set_snapshot_note(&self, id: u64, text: &str) -> Result<()> {
         let text = text.trim();
         if text.chars().count() > MAX_NOTE_CHARS {
-            bail!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.");
+            bail!("{}", crate::tr!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.", "A note can be up to {MAX_NOTE_CHARS} characters."));
         }
         self.exclusive(|| {
             if !self.snapshots.list()?.contains(&id) {
-                bail!("회차 #{id} 이 없습니다.");
+                bail!("{}", crate::tr!("회차 #{id} 이 없습니다.", "Snapshot #{id} does not exist."));
             }
             let mut private = self.load_private()?;
             if text.is_empty() {
@@ -419,7 +419,7 @@ impl Repo {
         let date = checked_date(date)?;
         let text = text.trim();
         if text.chars().count() > MAX_NOTE_CHARS {
-            bail!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.");
+            bail!("{}", crate::tr!("메모는 {MAX_NOTE_CHARS}자까지 쓸 수 있습니다.", "A note can be up to {MAX_NOTE_CHARS} characters."));
         }
         self.exclusive(|| {
             let mut private = self.load_private()?;
@@ -441,6 +441,6 @@ impl Repo {
 /// 2026-12-03: 화면에서 받은 날짜를 `YYYY-MM-DD` 로 맞춘다. 다른 형식은 거부한다.
 fn checked_date(date: &str) -> Result<String> {
     let parsed = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
-        .with_context(|| format!("날짜 형식이 올바르지 않습니다: {date:?}"))?;
+        .with_context(|| crate::tr!("날짜 형식이 올바르지 않습니다: {date:?}", "Invalid date format: {date:?}"))?;
     Ok(parsed.format("%Y-%m-%d").to_string())
 }

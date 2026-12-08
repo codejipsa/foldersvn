@@ -60,47 +60,47 @@ pub fn plan(
     central_root: Option<&Path>,
 ) -> Result<SourceMovePlan> {
     let src = fs::canonicalize(src)
-        .with_context(|| format!("원본 폴더를 찾을 수 없습니다: {}", src.display()))?;
+        .with_context(|| crate::tr!("원본 폴더를 찾을 수 없습니다: {}", "Cannot find the source folder: {}", src.display()))?;
     if !src.is_dir() {
-        bail!("원본이 폴더가 아닙니다: {}", src.display());
+        bail!("{}", crate::tr!("원본이 폴더가 아닙니다: {}", "The source is not a folder: {}", src.display()));
     }
     let registered: Vec<PathBuf> = registered
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
     if !registered.contains(&src) {
-        bail!("등록된 프로젝트가 아닙니다: {}", src.display());
+        bail!("{}", crate::tr!("등록된 프로젝트가 아닙니다: {}", "Not a registered project: {}", src.display()));
     }
     let repo = Repo::open(&src)?;
     repo.ensure_no_pending_restore()
-        .context("멈춘 롤백이 있어 옮기지 않습니다. 롤백을 이어서 하거나 되돌린 뒤 다시 시도하세요")?;
+        .context(crate::lang::pick("멈춘 롤백이 있어 옮기지 않습니다. 롤백을 이어서 하거나 되돌린 뒤 다시 시도하세요", "A rollback stopped partway, so the folder is not moved. Continue the rollback or undo it, then try again"))?;
     drop(repo);
 
     let parent = fs::canonicalize(dest_parent)
-        .with_context(|| format!("옮길 위치를 찾을 수 없습니다: {}", dest_parent.display()))?;
+        .with_context(|| crate::tr!("옮길 위치를 찾을 수 없습니다: {}", "Cannot find the destination: {}", dest_parent.display()))?;
     if !parent.is_dir() {
-        bail!("옮길 위치가 폴더가 아닙니다: {}", parent.display());
+        bail!("{}", crate::tr!("옮길 위치가 폴더가 아닙니다: {}", "The destination is not a folder: {}", parent.display()));
     }
     if src.parent() == Some(parent.as_path()) {
-        bail!("지금 있는 위치와 같습니다. 다른 폴더를 고르세요.");
+        bail!("{}", crate::tr!("지금 있는 위치와 같습니다. 다른 폴더를 고르세요.", "That is the current location. Choose a different folder."));
     }
     if parent.starts_with(&src) {
-        bail!("옮길 폴더 안으로는 옮길 수 없습니다.");
+        bail!("{}", crate::tr!("옮길 폴더 안으로는 옮길 수 없습니다.", "Cannot move a folder into itself."));
     }
     let name = src
         .file_name()
-        .ok_or_else(|| anyhow!("드라이브 전체는 옮길 수 없습니다: {}", src.display()))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("드라이브 전체는 옮길 수 없습니다: {}", "Cannot move a whole drive: {}", src.display())))?;
     let dest = parent.join(name);
     if fs::symlink_metadata(&dest).is_ok() {
-        bail!("옮길 위치에 같은 이름의 폴더나 파일이 이미 있습니다: {}", dest.display());
+        bail!("{}", crate::tr!("옮길 위치에 같은 이름의 폴더나 파일이 이미 있습니다: {}", "A folder or file with the same name already exists at the destination: {}", dest.display()));
     }
     crate::central::check_project_location_with(&dest, central_root)?;
     for other in registered.iter().filter(|p| **p != src) {
         if dest.starts_with(other) {
-            bail!("다른 등록 프로젝트 안으로는 옮길 수 없습니다: {}", other.display());
+            bail!("{}", crate::tr!("다른 등록 프로젝트 안으로는 옮길 수 없습니다: {}", "Cannot move into another registered project: {}", other.display()));
         }
         if other.starts_with(&src) {
-            bail!("이 폴더 안에 다른 등록 프로젝트가 있어 옮길 수 없습니다: {}", other.display());
+            bail!("{}", crate::tr!("이 폴더 안에 다른 등록 프로젝트가 있어 옮길 수 없습니다: {}", "This folder contains another registered project, so it cannot be moved: {}", other.display()));
         }
     }
 
@@ -138,7 +138,7 @@ pub fn execute(
     commit: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<SourceMoveOutcome> {
     if fs::symlink_metadata(&plan.dest).is_ok() {
-        bail!("옮길 위치에 같은 이름의 폴더나 파일이 이미 있습니다: {}", plan.dest.display());
+        bail!("{}", crate::tr!("옮길 위치에 같은 이름의 폴더나 파일이 이미 있습니다: {}", "A folder or file with the same name already exists at the destination: {}", plan.dest.display()));
     }
     if plan.copy || force_copy {
         return copy_move(plan, journal_path, commit);
@@ -161,13 +161,13 @@ pub fn execute(
     sync_parents(plan);
     if let Err(e) = commit(&plan.dest) {
         if let Err(back) = fs::rename(&plan.dest, &plan.src) {
-            return Err(e.context(format!(
-                "등록 목록을 바꾸지 못했고 폴더도 원래 위치로 되돌리지 못했습니다. 폴더는 {} 에 있습니다: {back}",
+            return Err(e.context(crate::tr!(
+                "등록 목록을 바꾸지 못했고 폴더도 원래 위치로 되돌리지 못했습니다. 폴더는 {} 에 있습니다: {back}", "Could not update the registered list and could not move the folder back. The folder is at {}: {back}",
                 plan.dest.display()
             )));
         }
         clear_journal(journal_path);
-        return Err(e.context("등록 목록을 바꾸지 못해 원래 위치로 되돌렸습니다"));
+        return Err(e.context(crate::lang::pick("등록 목록을 바꾸지 못해 원래 위치로 되돌렸습니다", "Could not update the registered list, so the folder was moved back")));
     }
     clear_journal(journal_path);
     Ok(SourceMoveOutcome::default())
@@ -181,23 +181,23 @@ fn copy_move(
     if let Some(free) = plan.dest.parent().and_then(|p| free_bytes(p).ok())
         && free < plan.required_bytes
     {
-        bail!(
-            "옮길 위치의 여유 공간이 부족합니다 (필요 {} 바이트, 여유 {free} 바이트)",
+        bail!("{}", crate::tr!(
+            "옮길 위치의 여유 공간이 부족합니다 (필요 {} 바이트, 여유 {free} 바이트)", "Not enough free space at the destination (need {} bytes, free {free} bytes)",
             plan.required_bytes
-        );
+        ));
     }
     let name = plan
         .src
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("폴더 이름을 읽을 수 없습니다: {}", plan.src.display()))?;
+        .ok_or_else(|| anyhow!("{}", crate::tr!("폴더 이름을 읽을 수 없습니다: {}", "Cannot read the folder name: {}", plan.src.display())))?;
     let hold = plan.src.with_file_name(format!("{name}{HOLD_SUFFIX}"));
     if fs::symlink_metadata(&hold).is_ok() {
-        bail!("이전 이관에서 남은 폴더가 있습니다. 확인한 뒤 지우고 다시 시도하세요: {}", hold.display());
+        bail!("{}", crate::tr!("이전 이관에서 남은 폴더가 있습니다. 확인한 뒤 지우고 다시 시도하세요: {}", "A folder left from a previous move exists. Check it, delete it, and try again: {}", hold.display()));
     }
     let partial = plan.dest.with_file_name(format!("{name}{HOLD_SUFFIX}-copy"));
     if fs::symlink_metadata(&partial).is_ok() {
-        bail!("이전 이관에서 남은 복사 폴더가 있습니다. 확인한 뒤 지우고 다시 시도하세요: {}", partial.display());
+        bail!("{}", crate::tr!("이전 이관에서 남은 복사 폴더가 있습니다. 확인한 뒤 지우고 다시 시도하세요: {}", "A copy folder left from a previous move exists. Check it, delete it, and try again: {}", partial.display()));
     }
     save_journal(
         journal_path,
@@ -211,13 +211,13 @@ fn copy_move(
     }
     let restore = |error: anyhow::Error| -> anyhow::Error {
         if let Err(back) = fs::rename(&hold, &plan.src) {
-            return error.context(format!(
-                "원본 폴더 이름을 되돌리지 못했습니다. 원본은 {} 에 있습니다: {back}",
+            return error.context(crate::tr!(
+                "원본 폴더 이름을 되돌리지 못했습니다. 원본은 {} 에 있습니다: {back}", "Could not restore the source folder name. The source folder is at {}: {back}",
                 hold.display()
             ));
         }
         clear_journal(journal_path);
-        error.context("옮기지 못해 원래 위치로 되돌렸습니다. 원본은 그대로입니다")
+        error.context(crate::lang::pick("옮기지 못해 원래 위치로 되돌렸습니다. 원본은 그대로입니다", "Could not move, so the folder was moved back. The source folder is unchanged"))
     };
 
     let total = Amount { total_files: plan.files, total_bytes: plan.bytes, ..Default::default() };
@@ -237,8 +237,8 @@ fn copy_move(
         if let Err(remove) = remove_tree(&plan.dest, None) {
             // 2026-12-03: 남은 복사본이 같은 백업 데이터를 가리키지 않게 연결 파일만이라도 지운다.
             let _ = fs::remove_file(ProjectLink::path_in(&plan.dest));
-            return Err(restore(e).context(format!(
-                "새 위치의 복사본을 다 지우지 못했습니다. 확인한 뒤 지우세요: {} ({remove:#})",
+            return Err(restore(e).context(crate::tr!(
+                "새 위치의 복사본을 다 지우지 못했습니다. 확인한 뒤 지우세요: {} ({remove:#})", "Could not delete the whole copy at the new location. Check it and delete it: {} ({remove:#})",
                 plan.dest.display()
             )));
         }
@@ -298,15 +298,15 @@ fn remove_tree(root: &Path, report: Option<u64>) -> Result<()> {
 /// 2026-12-03: 이관 기록이 남아 있으면 마무리한다. 등록 목록에 새 위치가 있으면 옛 폴더를 지우고,
 /// 없으면 원본을 원래 이름으로 되돌린 뒤 복사본을 지운다. 처리한 내용을 돌려준다.
 pub fn recover(journal_path: &Path, is_registered: impl Fn(&Path) -> bool) -> Result<Option<String>> {
-    let Some(journal) = durable::load_json_with_backup::<Journal>(journal_path, "원본소스 이관 기록")? else {
+    let Some(journal) = durable::load_json_with_backup::<Journal>(journal_path, crate::lang::pick("원본소스 이관 기록", "move source folder record"))? else {
         return Ok(None);
     };
     let exists = |p: &Path| fs::symlink_metadata(p).is_ok();
     let message = if is_registered(&journal.dest) {
         match &journal.hold {
             Some(hold) if exists(hold) => {
-                remove_old(hold, 0).with_context(|| format!("이관 뒤 남은 옛 폴더를 지우지 못했습니다: {}", hold.display()))?;
-                format!("이관 뒤 남은 옛 폴더를 정리했습니다: {}", hold.display())
+                remove_old(hold, 0).with_context(|| crate::tr!("이관 뒤 남은 옛 폴더를 지우지 못했습니다: {}", "Could not delete the old folder left after the move: {}", hold.display()))?;
+                crate::tr!("이관 뒤 남은 옛 폴더를 정리했습니다: {}", "Cleaned up the old folder left after the move: {}", hold.display())
             }
             _ => String::new(),
         }
@@ -315,14 +315,14 @@ pub fn recover(journal_path: &Path, is_registered: impl Fn(&Path) -> bool) -> Re
             None => {
                 if !exists(&journal.src) && exists(&journal.dest) {
                     fs::rename(&journal.dest, &journal.src).with_context(|| {
-                        format!("중단된 이관을 되돌리지 못했습니다. 원본은 {} 에 있습니다", journal.dest.display())
+                        crate::tr!("중단된 이관을 되돌리지 못했습니다. 원본은 {} 에 있습니다", "Could not undo the interrupted move. The source folder is at {}", journal.dest.display())
                     })?;
                 }
             }
             Some(hold) => {
                 if exists(hold) && !exists(&journal.src) {
                     fs::rename(hold, &journal.src).with_context(|| {
-                        format!("중단된 이관을 되돌리지 못했습니다. 원본은 {} 에 있습니다", hold.display())
+                        crate::tr!("중단된 이관을 되돌리지 못했습니다. 원본은 {} 에 있습니다", "Could not undo the interrupted move. The source folder is at {}", hold.display())
                     })?;
                 }
                 if let Some(partial) = &journal.partial
@@ -336,7 +336,7 @@ pub fn recover(journal_path: &Path, is_registered: impl Fn(&Path) -> bool) -> Re
                 }
             }
         }
-        format!("중단된 원본소스 이관을 되돌렸습니다: {}", journal.src.display())
+        crate::tr!("중단된 원본소스 이관을 되돌렸습니다: {}", "Undid the interrupted source folder move: {}", journal.src.display())
     };
     clear_journal(journal_path);
     Ok((!message.is_empty()).then_some(message))
@@ -363,7 +363,7 @@ fn sync_parents(plan: &SourceMovePlan) {
 }
 
 fn in_use(e: std::io::Error) -> anyhow::Error {
-    anyhow!(
-        "폴더를 옮기지 못했습니다. 이 폴더의 파일이나 폴더를 연 프로그램(편집기, 탐색기 창, 터미널 등)을 닫고 다시 시도하세요. 아무것도 바꾸지 않았습니다. ({e})"
-    )
+    anyhow!("{}", crate::tr!(
+        "폴더를 옮기지 못했습니다. 이 폴더의 파일이나 폴더를 연 프로그램(편집기, 탐색기 창, 터미널 등)을 닫고 다시 시도하세요. 아무것도 바꾸지 않았습니다. ({e})", "Could not move the folder. Close programs that have its files or folders open (editor, File Explorer window, terminal, etc.) and try again. Nothing was changed. ({e})"
+    ))
 }

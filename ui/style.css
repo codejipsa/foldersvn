@@ -1069,7 +1069,7 @@ button.danger:active {
   border: 1px solid #cdd6e2;
 }
 /* 2026-12-07: 한글 배지는 고정폭 글꼴이면 글자 사이가 벌어지므로 본문 글꼴을 쓴다. */
-.dday-badge.dday-done, .dday-badge.dday-maint { font-family: inherit; letter-spacing: 0; font-size: 14px; }
+.dday-badge.dday-done, .dday-badge.dday-maint, .dday-badge.dday-none { font-family: inherit; letter-spacing: 0; font-size: 14px; }
 .dday-badge.dday-maint {
   background: #e2f3f3;
   color: #11706f;
@@ -1099,7 +1099,7 @@ button.danger:active {
 .event-body .sched-choice input[type="date"] { width: auto; }
 .event-body .sched-choice input[type="date"]:disabled { opacity: 0.4; }
 .handover-list { display: flex; flex-direction: column; gap: 6px; }
-.handover-list:empty::before { content: "기록이 없습니다. + 기록 추가로 담당자와 넘겨받은 사람, 넘긴 날짜를 적습니다."; font-size: 12px; color: var(--muted); }
+.handover-list:empty::before { content: attr(data-empty); font-size: 12px; color: var(--muted); }
 .handover-row { display: grid; grid-template-columns: auto 140px 1fr auto 1fr 1.2fr auto; gap: 6px; align-items: center; }
 .ho-kind { font: inherit; font-size: 13px; padding: 6px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); }
 .event-body .handover-row input { padding: 6px 8px; }
@@ -1564,7 +1564,7 @@ button.small {
 }
 
 .central-list:empty::before {
-  content: "보관소를 지정하고 '보관소 스캔' 버튼을 눌러주세요.";
+  content: attr(data-empty);
   color: var(--muted);
   font-size: 12px;
 }

@@ -15,6 +15,7 @@ use foldersvn::cleanup::{DeleteOutcome, DeletePlan, StorageUsage};
 use foldersvn::compare::{Comparison, changes_between};
 use foldersvn::diff::{self, HunkKind};
 use foldersvn::events::{Event, EventStatus, EventStore};
+use foldersvn::lang;
 use foldersvn::metadata::{Loaded, Snapshot, SnapshotStore};
 use foldersvn::notes::{Mark, Note, NoteBody};
 use foldersvn::progress::{self, Phase};
@@ -136,7 +137,7 @@ fn normalize_date_input(s: Option<String>) -> Result<Option<String>, String> {
                 Ok(None)
             } else {
                 NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
-                    .map_err(|e| format!("날짜 포맷 오류 (YYYY-MM-DD 기대): {e}"))?;
+                    .map_err(|e| foldersvn::tr!("날짜 포맷 오류 (YYYY-MM-DD 기대): {e}", "Invalid date format (expected YYYY-MM-DD): {e}"))?;
                 Ok(Some(trimmed.to_string()))
             }
         }
@@ -652,14 +653,14 @@ fn get_pending_changes(
     // 세는 동안 확인 기록(status_cache)을 저장소에 쓴다.
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path)
-        .map_err(|e| format!("저장소를 열지 못해 변경 사항을 확인하지 못했습니다.\n{e:#}"))?;
+        .map_err(|e| foldersvn::tr!("저장소를 열지 못해 변경 사항을 확인하지 못했습니다.\n{e:#}", "Could not open the repository, so changes were not checked.\n{e:#}"))?;
     let count = || repo.pending_change_count();
     let result = if first {
-        run_with_progress(&app, task_title(&project_path, "변경 사항 확인"), true, count)
+        run_with_progress(&app, task_title(&project_path, lang::pick("변경 사항 확인", "Check changes")), true, count)
     } else {
         count()
     };
-    result.map_err(|e| format!("변경 사항을 확인하지 못했습니다.\n{e:#}"))
+    result.map_err(|e| foldersvn::tr!("변경 사항을 확인하지 못했습니다.\n{e:#}", "Could not check changes.\n{e:#}"))
 }
 
 #[tauri::command(async)]
@@ -742,7 +743,7 @@ fn register_project(
 
     // 등록 시 첫 스냅샷 자동 생성 (파일이 있으면)
     let first = Repo::open(&canon).and_then(|repo| {
-        with_progress(&app, task_title(&path, "첫 스냅샷"), || {
+        with_progress(&app, task_title(&path, lang::pick("첫 스냅샷", "First snapshot")), || {
             repo.create_auto_snapshot("초기 등록 스냅샷")
         })
     });
@@ -771,7 +772,7 @@ fn unregister_project(
         let mut reg = Registry::load().map_err(|e| e.to_string())?;
         let removed = reg.remove(&path).map_err(|e| format!("{e:#}"))?;
         if !removed {
-            return Err(format!("등록된 프로젝트에서 찾을 수 없습니다: {path}"));
+            return Err(foldersvn::tr!("등록된 프로젝트에서 찾을 수 없습니다: {path}", "Not found among registered projects: {path}"));
         }
         watchers.sync(&app);
         return Ok(None);
@@ -782,7 +783,7 @@ fn unregister_project(
     let mut reg = Registry::load().map_err(|e| e.to_string())?;
     reg.remove(&path).map_err(|e| format!("{e:#}"))?;
     watchers.sync(&app);
-    let title = task_title(&path, "백업 데이터 삭제");
+    let title = task_title(&path, lang::pick("백업 데이터 삭제", "Delete backup data"));
     match with_progress(&app, title, || foldersvn::remove::remove_storage(&plan)) {
         Ok(outcome) => {
             // 프로젝트에 붙인 색도 지운다. 같은 폴더를 다시 등록하면 새로 고른다.
@@ -828,12 +829,12 @@ fn recover_source_move() {
     let registry = Registry::load();
     let result = match &registry {
         Ok(reg) => foldersvn::source_move::recover(&journal, |dest| reg.contains(dest)),
-        Err(e) => Err(anyhow::anyhow!("등록 목록을 읽지 못했습니다: {e:#}")),
+        Err(e) => Err(anyhow::anyhow!(foldersvn::tr!("등록 목록을 읽지 못했습니다: {e:#}", "Could not read the registered list: {e:#}"))),
     };
     match result {
-        Ok(Some(message)) => notify::show("원본소스 이관", &message),
+        Ok(Some(message)) => notify::show(lang::pick("원본소스 이관", "Move source folder"), &message),
         Ok(None) => {}
-        Err(e) => notify::show("원본소스 이관 정리 실패", &format!("{e:#}")),
+        Err(e) => notify::show(lang::pick("원본소스 이관 정리 실패", "Move source folder cleanup failed"), &format!("{e:#}")),
     }
 }
 
@@ -874,7 +875,7 @@ fn move_project_source(
     // 2026-12-03: 감시 중인 폴더는 윈도우에서 이름을 바꿀 수 없으므로 감시를 먼저 멈춘다.
     watchers.stop_watching(&plan.src);
     let src = plan.src.clone();
-    let result = with_progress(&app, task_title(&path, "원본소스 이관"), || {
+    let result = with_progress(&app, task_title(&path, lang::pick("원본소스 이관", "Move source folder")), || {
         foldersvn::source_move::execute(&plan, &journal, false, |dest| {
             let mut reg = Registry::load()?;
             reg.replace(&src, dest)
@@ -895,20 +896,20 @@ fn move_project_source(
         None => Ok(()),
     });
     if let Err(e) = meta {
-        warnings.push(format!("보관소에 새 경로를 기록하지 못했습니다: {e:#}"));
+        warnings.push(foldersvn::tr!("보관소에 새 경로를 기록하지 못했습니다: {e:#}", "Could not record the new path in storage: {e:#}"));
     }
     let mut colors = load_project_colors();
     if let Some(color) = colors.remove(&plan.src.display().to_string()) {
         colors.insert(plan.dest.display().to_string(), color);
         if let Err(e) = save_project_colors(&colors) {
-            warnings.push(format!("프로젝트 색을 옮기지 못했습니다: {e:#}"));
+            warnings.push(foldersvn::tr!("프로젝트 색을 옮기지 못했습니다: {e:#}", "Could not move the project color: {e:#}"));
         }
     }
     let mut stages = load_project_stages();
     if let Some(stage) = stages.remove(&plan.src.display().to_string()) {
         stages.insert(plan.dest.display().to_string(), stage);
         if let Err(e) = save_project_stages(&stages) {
-            warnings.push(format!("프로젝트 단계를 옮기지 못했습니다: {e:#}"));
+            warnings.push(foldersvn::tr!("프로젝트 단계를 옮기지 못했습니다: {e:#}", "Could not move the project stage: {e:#}"));
         }
     }
     let _ = app.emit("backup-status-changed", ());
@@ -977,14 +978,14 @@ fn create_manual_snapshot(
     let policy = repo.policy().map_err(|e| format!("{e:#}"))?;
     let has_first = repo.snapshots.latest().map_err(|e| format!("{e:#}"))?.is_some();
     if policy.awaiting_baseline && has_first {
-        return Err("최초 확정한 뒤 만들 수 있습니다.".into());
+        return Err(lang::pick("최초 확정한 뒤 만들 수 있습니다.", "Available after the baseline is confirmed.").into());
     }
     let n = if note.trim().is_empty() {
         "수동 스냅샷".to_string()
     } else {
         note
     };
-    let result = with_progress(&app, task_title(&project_path, "수동 스냅샷"), || {
+    let result = with_progress(&app, task_title(&project_path, lang::pick("수동 스냅샷", "Manual snapshot")), || {
         repo.create_snapshot_if_changed(&n)
     });
     watchers.report_backup(&app, Path::new(&project_path), &result);
@@ -1009,7 +1010,7 @@ fn get_backup_scope(app: tauri::AppHandle, project_path: String) -> Result<Backu
             files: repo.list_backup_files()?,
         })
     };
-    with_progress(&app, task_title(&project_path, "파일 목록"), load)
+    with_progress(&app, task_title(&project_path, lang::pick("파일 목록", "File list")), load)
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -1031,7 +1032,7 @@ fn confirm_baseline(
 ) -> Result<BaselineOutcome, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    let outcome = with_progress(&app, task_title(&project_path, "최초 확정"), || {
+    let outcome = with_progress(&app, task_title(&project_path, lang::pick("최초 확정", "Confirm baseline")), || {
         repo.confirm_baseline(&plan, discard_missing)
     })
     .map_err(|e| format!("{e:#}"))?;
@@ -1054,14 +1055,18 @@ fn set_excluded(
     Ok(())
 }
 
-const RESTORE_PENDING_MESSAGE: &str =
-    "중간에 멈춘 롤백이 있습니다. 이어서 롤백하거나 롤백 전으로 되돌린 뒤 다시 시도하세요.";
+fn restore_pending_message() -> &'static str {
+    lang::pick(
+        "중간에 멈춘 롤백이 있습니다. 이어서 롤백하거나 롤백 전으로 되돌린 뒤 다시 시도하세요.",
+        "A rollback stopped partway. Resume it or revert to before the rollback, then try again.",
+    )
+}
 
 /// 멈춘 롤백이 있으면 거부한다. 기록을 읽지 못하면 상태를 알 수 없으므로 그 오류를 반환한다.
 fn refuse_pending_restore(repo: &Repo) -> Result<(), String> {
     match PendingRestore::load(repo.storage_root()) {
         Ok(None) => Ok(()),
-        Ok(Some(_)) => Err(RESTORE_PENDING_MESSAGE.into()),
+        Ok(Some(_)) => Err(restore_pending_message().into()),
         Err(e) => Err(format!("{e:#}")),
     }
 }
@@ -1249,7 +1254,7 @@ fn unlock_app(state: tauri::State<'_, AppLock>, pin: String) -> Result<(), Strin
         let left = until.saturating_duration_since(Instant::now());
         if !left.is_zero() {
             let wait = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-            return Err(format!("{wait}초 뒤에 다시 입력하세요."));
+            return Err(foldersvn::tr!("{wait}초 뒤에 다시 입력하세요.", "Try again in {wait} seconds."));
         }
     }
     let verified = settings.verify(&pin);
@@ -1262,9 +1267,9 @@ fn unlock_app(state: tauri::State<'_, AppLock>, pin: String) -> Result<(), Strin
     failures.0 += 1;
     if let Some(wait) = lock_wait_seconds(failures.0) {
         failures.1 = Some(Instant::now() + Duration::from_secs(wait));
-        return Err(format!("번호가 맞지 않습니다. {wait}초 뒤에 다시 입력하세요."));
+        return Err(foldersvn::tr!("번호가 맞지 않습니다. {wait}초 뒤에 다시 입력하세요.", "Wrong PIN. Try again in {wait} seconds."));
     }
-    Err(format!("번호가 맞지 않습니다. ({}/{LOCK_FREE_TRIES})", failures.0))
+    Err(foldersvn::tr!("번호가 맞지 않습니다. ({}/{LOCK_FREE_TRIES})", "Wrong PIN. ({}/{LOCK_FREE_TRIES})", failures.0))
 }
 
 /// 연속으로 `failures` 번 틀린 뒤 기다릴 초. 틀릴수록 오래 기다리게 한다.
@@ -1325,7 +1330,7 @@ fn plan_delete_snapshots(
 ) -> Result<DeletePlan, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    with_progress(&app, task_title(&project_path, "회차 삭제 확인"), || {
+    with_progress(&app, task_title(&project_path, lang::pick("회차 삭제 확인", "Check snapshot deletion")), || {
         repo.plan_delete(&ids)
     })
     .map_err(|e| format!("{e:#}"))
@@ -1342,7 +1347,7 @@ fn delete_snapshots(
 ) -> Result<DeleteOutcome, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    with_progress(&app, task_title(&project_path, "회차 삭제"), || {
+    with_progress(&app, task_title(&project_path, lang::pick("회차 삭제", "Delete snapshots")), || {
         repo.delete_snapshots(&plan, accept_loss)
     })
     .map_err(|e| format!("{e:#}"))
@@ -1363,8 +1368,9 @@ async fn export_snapshot_notes(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("{e:#}"))?;
-    let name = format!(
+    let name = foldersvn::tr!(
         "{}_회차메모_{}.json",
+        "{}_snapshot_notes_{}.json",
         project_name_from_path(Path::new(&project_path)),
         Local::now().format("%Y%m%d_%H%M")
     );
@@ -1379,7 +1385,7 @@ async fn export_snapshot_notes(
     let Some(target) = rx.await.ok().flatten() else {
         return Ok(None);
     };
-    std::fs::write(&target, bytes).map_err(|e| format!("저장하지 못했습니다: {}: {e}", target.display()))?;
+    std::fs::write(&target, bytes).map_err(|e| foldersvn::tr!("저장하지 못했습니다: {}: {e}", "Could not save: {}: {e}", target.display()))?;
     Ok(Some(target.display().to_string()))
 }
 
@@ -1393,7 +1399,7 @@ fn set_mirror_enabled(
 ) -> Result<u64, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    let task = if enabled { "복사본 만들기" } else { "복사본 지우기" };
+    let task = if enabled { lang::pick("복사본 만들기", "Create latest copy") } else { lang::pick("복사본 지우기", "Delete latest copy") };
     with_progress(&app, task_title(&project_path, task), || {
         repo.set_mirror_enabled(enabled)
     })
@@ -1407,7 +1413,7 @@ fn preview_rollback(
     snapshot_id: u64,
 ) -> Result<foldersvn::repo::RollbackPreview, String> {
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    with_progress(&app, task_title(&project_path, "롤백 미리보기"), || {
+    with_progress(&app, task_title(&project_path, lang::pick("롤백 미리보기", "Rollback preview")), || {
         repo.preview_rollback(snapshot_id)
     })
     .map_err(|e| format!("{e:#}"))
@@ -1429,7 +1435,7 @@ fn undo_restore(
 ) -> Result<Option<foldersvn::repo::RollbackOutcome>, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    with_progress(&app, task_title(&project_path, "되돌리기"), || repo.undo_restore())
+    with_progress(&app, task_title(&project_path, lang::pick("되돌리기", "Undo")), || repo.undo_restore())
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -1441,7 +1447,7 @@ fn redo_restore(
 ) -> Result<Option<foldersvn::repo::RollbackOutcome>, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    with_progress(&app, task_title(&project_path, "다시하기"), || repo.redo_restore())
+    with_progress(&app, task_title(&project_path, lang::pick("다시하기", "Redo")), || repo.redo_restore())
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -1454,7 +1460,7 @@ fn resume_restore(
 ) -> Result<Option<foldersvn::repo::RollbackOutcome>, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    with_progress(&app, task_title(&project_path, "롤백 이어서 하기"), || {
+    with_progress(&app, task_title(&project_path, lang::pick("롤백 이어서 하기", "Resume rollback")), || {
         repo.resume_restore()
     })
     .map_err(|e| format!("{e:#}"))
@@ -1469,7 +1475,7 @@ fn cancel_restore(
 ) -> Result<Option<foldersvn::repo::RollbackOutcome>, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    with_progress(&app, task_title(&project_path, "롤백 전으로 되돌리기"), || {
+    with_progress(&app, task_title(&project_path, lang::pick("롤백 전으로 되돌리기", "Revert to before rollback")), || {
         repo.cancel_restore()
     })
     .map_err(|e| format!("{e:#}"))
@@ -1484,7 +1490,7 @@ fn rollback_snapshot(
 ) -> Result<foldersvn::repo::RollbackOutcome, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    with_progress(&app, task_title(&project_path, "복원"), || repo.exclusive(|| {
+    with_progress(&app, task_title(&project_path, lang::pick("복원", "Restore")), || repo.exclusive(|| {
         let outcome = repo
             .rollback_with_autosave(snapshot_id)
             .map_err(|e| format!("{e:#}"))?;
@@ -1505,7 +1511,7 @@ fn rollback_selected_snapshot(
 ) -> Result<foldersvn::repo::RollbackOutcome, String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    with_progress(&app, task_title(&project_path, "복원"), || repo.exclusive(|| {
+    with_progress(&app, task_title(&project_path, lang::pick("복원", "Restore")), || repo.exclusive(|| {
         let outcome = repo
             .rollback_selected_with_autosave(snapshot_id, paths)
             .map_err(|e| format!("{e:#}"))?;
@@ -1543,7 +1549,7 @@ fn add_guard(
     match kind.as_str() {
         "file" => g.add_file(path, reason),
         "folder" => g.add_folder(path, reason),
-        other => return Err(format!("알 수 없는 kind: {other} (file|folder 중 하나)")),
+        other => return Err(foldersvn::tr!("알 수 없는 kind: {other} (file|folder 중 하나)", "Unknown kind: {other} (expected file or folder)")),
     }
     g.save(repo.storage_root()).map_err(|e| e.to_string())?;
     Ok(())
@@ -1622,7 +1628,7 @@ fn get_file_diff(
         .chain(&after_hash)
         .any(|hash| repo.objects.size(hash).is_some_and(|size| size > MAX_DIFF_BYTES));
     if too_large {
-        return Err("파일이 2MB보다 커서 내용 비교를 표시하지 않습니다.".into());
+        return Err(lang::pick("파일이 2MB보다 커서 내용 비교를 표시하지 않습니다.", "The file is larger than 2 MB, so the content comparison is not shown.").into());
     }
 
     let hunks_raw = diff::file_diff(
@@ -1707,7 +1713,7 @@ fn reveal(path: &Path) -> Result<(), String> {
 fn open_in_explorer(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !p.exists() {
-        return Err(format!("경로가 존재하지 않습니다: {}", explorer_path(&p)));
+        return Err(foldersvn::tr!("경로가 존재하지 않습니다: {}", "Path does not exist: {}", explorer_path(&p)));
     }
     reveal(&p)
 }
@@ -1716,7 +1722,7 @@ fn open_in_explorer(path: String) -> Result<(), String> {
 fn open_folder(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !p.is_dir() {
-        return Err(format!("폴더가 존재하지 않습니다: {}", explorer_path(&p)));
+        return Err(foldersvn::tr!("폴더가 존재하지 않습니다: {}", "Folder does not exist: {}", explorer_path(&p)));
     }
     reveal(&p)
 }
@@ -1730,7 +1736,7 @@ fn open_project_item(project_path: String, rel: String, folder: bool) -> Result<
     for part in rel.split('/') {
         let ok = !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':']);
         if !ok {
-            return Err(format!("허용되지 않는 경로입니다: {rel}"));
+            return Err(foldersvn::tr!("허용되지 않는 경로입니다: {rel}", "Path not allowed: {rel}"));
         }
         target.push(part);
     }
@@ -1740,12 +1746,12 @@ fn open_project_item(project_path: String, rel: String, folder: bool) -> Result<
     let mut shown = target.clone();
     while !shown.exists() {
         if !shown.pop() || !shown.starts_with(&root) {
-            return Err(format!("프로젝트 폴더를 찾을 수 없습니다: {}", explorer_path(&root)));
+            return Err(foldersvn::tr!("프로젝트 폴더를 찾을 수 없습니다: {}", "Project folder not found: {}", explorer_path(&root)));
         }
     }
     reveal(&shown)?;
     Ok((shown != target).then(|| {
-        format!("현재 폴더에는 이 항목이 없어 가장 가까운 폴더를 열었습니다: {}", explorer_path(&shown))
+        foldersvn::tr!("현재 폴더에는 이 항목이 없어 가장 가까운 폴더를 열었습니다: {}", "This item is not in the current folder, so the nearest folder was opened: {}", explorer_path(&shown))
     }))
 }
 
@@ -1833,7 +1839,7 @@ fn project_snapshots(path: &Path) -> (String, Vec<(u64, Arc<SnapInfo>)>) {
 #[tauri::command(async)]
 fn get_calendar_data(year: i32, month: u32) -> Result<CalendarData, String> {
     if !(1..=12).contains(&month) {
-        return Err(format!("월 범위가 올바르지 않습니다: {month}"));
+        return Err(foldersvn::tr!("월 범위가 올바르지 않습니다: {month}", "Invalid month: {month}"));
     }
     let reg = Registry::load().map_err(|e| e.to_string())?;
     let today = Local::now().format("%Y-%m-%d").to_string();
@@ -1909,7 +1915,7 @@ fn get_calendar_data(year: i32, month: u32) -> Result<CalendarData, String> {
 #[tauri::command(async)]
 fn get_day_detail(date: String) -> Result<Vec<DayDetail>, String> {
     let target = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-        .map_err(|e| format!("날짜 포맷 오류 (YYYY-MM-DD 기대): {e}"))?;
+        .map_err(|e| foldersvn::tr!("날짜 포맷 오류 (YYYY-MM-DD 기대): {e}", "Invalid date format (expected YYYY-MM-DD): {e}"))?;
     let reg = Registry::load().map_err(|e| e.to_string())?;
 
     let mut out: Vec<DayDetail> = Vec::new();
@@ -2069,15 +2075,64 @@ fn get_project_colors() -> Result<BTreeMap<String, String>, String> {
 #[tauri::command]
 fn set_project_color(project_path: String, color: String) -> Result<(), String> {
     if !is_color(&color) {
-        return Err(format!("색 형식이 올바르지 않습니다: {color}"));
+        return Err(foldersvn::tr!("색 형식이 올바르지 않습니다: {color}", "Invalid color format: {color}"));
     }
     let reg = Registry::load().map_err(|e| e.to_string())?;
     if !reg.projects.iter().any(|p| p.display().to_string() == project_path) {
-        return Err("등록된 프로젝트가 아닙니다.".into());
+        return Err(lang::pick("등록된 프로젝트가 아닙니다.", "Not a registered project.").into());
     }
     let mut colors = load_project_colors();
     colors.insert(project_path, color.to_lowercase());
     save_project_colors(&colors).map_err(|e| format!("{e:#}"))
+}
+
+// ────────────── 2026-12-08: 화면 언어 ──────────────
+
+fn language_path() -> anyhow::Result<PathBuf> {
+    Ok(CentralConfig::appdata_dir()?.join("language.json"))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct LanguageSetting {
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+/// 2026-12-08: 저장한 언어가 없거나 읽지 못하면 윈도우 표시 언어를 따른다.
+fn load_language() -> &'static str {
+    let saved = language_path()
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<LanguageSetting>(&bytes).ok())
+        .and_then(|setting| setting.lang);
+    match saved.as_deref() {
+        Some(lang::KO) => lang::KO,
+        Some(lang::EN) => lang::EN,
+        _ => lang::system_default(),
+    }
+}
+
+#[tauri::command]
+fn get_language() -> &'static str {
+    lang::code()
+}
+
+#[tauri::command]
+fn set_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
+    if language != lang::KO && language != lang::EN {
+        return Err(format!("unsupported language: {language}"));
+    }
+    let path = language_path().map_err(|e| format!("{e:#}"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_vec_pretty(&LanguageSetting { lang: Some(language.clone()) }).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    lang::set(&language);
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(&app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+    Ok(())
 }
 
 // ────────────── 2026-12-04: 프로젝트 순서·단계 ──────────────
@@ -2116,11 +2171,11 @@ fn get_project_stages() -> Result<BTreeMap<String, String>, String> {
 #[tauri::command]
 fn set_project_stage(project_path: String, stage: Option<String>) -> Result<(), String> {
     if let Some(stage) = stage.as_deref().filter(|s| !PROJECT_STAGES.contains(s)) {
-        return Err(format!("알 수 없는 단계입니다: {stage}"));
+        return Err(foldersvn::tr!("알 수 없는 단계입니다: {stage}", "Unknown stage: {stage}"));
     }
     let reg = Registry::load().map_err(|e| e.to_string())?;
     if !reg.projects.iter().any(|p| p.display().to_string() == project_path) {
-        return Err("등록된 프로젝트가 아닙니다.".into());
+        return Err(lang::pick("등록된 프로젝트가 아닙니다.", "Not a registered project.").into());
     }
     let mut stages = load_project_stages();
     match stage {
@@ -2231,7 +2286,7 @@ fn run_startup_check(
     remember: bool,
 ) -> Result<(), String> {
     if mode == StartupMode::Ask {
-        return Err("확인 방식을 고르세요.".into());
+        return Err(lang::pick("확인 방식을 고르세요.", "Choose a check method.").into());
     }
     if remember {
         StartupSettings::save(mode).map_err(|e| format!("{e:#}"))?;
@@ -2273,15 +2328,15 @@ fn check_project_now(
     precise: bool,
 ) -> Result<Option<u64>, String> {
     let _checking = InFlight::begin(&watchers.checking, PathBuf::from(&project_path))
-        .ok_or("이미 확인 중입니다.")?;
+        .ok_or(lang::pick("이미 확인 중입니다.", "A check is already running."))?;
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
     // 확정 전에는 자동 회차를 만들지 않으므로, 확인해도 바뀐 것이 없다고만 나온다.
     if repo.policy().map_err(|e| format!("{e:#}"))?.awaiting_baseline {
-        return Err("최초 확정 전에는 확인하지 않습니다. 정리 화면에서 확정한 뒤 사용하세요.".into());
+        return Err(lang::pick("최초 확정 전에는 확인하지 않습니다. 정리 화면에서 확정한 뒤 사용하세요.", "Changes are not checked before the baseline. Confirm the baseline in the cleanup screen first.").into());
     }
     refuse_pending_restore(&repo)?;
-    let title = task_title(&project_path, if precise { "정밀 검사" } else { "변경 사항 확인" });
+    let title = task_title(&project_path, if precise { lang::pick("정밀 검사", "Full scan") } else { lang::pick("변경 사항 확인", "Check changes") });
     let created = run_with_progress(&app, title, true, || {
         if precise {
             repo.forget_scan_cache();
@@ -2331,7 +2386,7 @@ fn spawn_startup_scan(handle: tauri::AppHandle, projects: Vec<PathBuf>) {
             fn drop(&mut self) {
                 let event = self.1.take().unwrap_or(StartupScanFinished {
                     projects: Vec::new(),
-                    blocked: Some("변경 사항 확인 중 오류가 나 멈췄습니다.".into()),
+                    blocked: Some(lang::pick("변경 사항 확인 중 오류가 나 멈췄습니다.", "Stopped because of an error while checking changes.").into()),
                 });
                 let _ = self.0.emit("startup-scan-finished", event);
             }
@@ -2341,7 +2396,7 @@ fn spawn_startup_scan(handle: tauri::AppHandle, projects: Vec<PathBuf>) {
         let finished = match watchers.operation() {
             Ok(_op) if projects.is_empty() => StartupScanFinished { projects: Vec::new(), blocked: None },
             Ok(_op) => {
-                let scan = run_with_progress(&handle, "변경 사항 확인".into(), true, || scan_projects(&projects));
+                let scan = run_with_progress(&handle, lang::pick("변경 사항 확인", "Check changes").into(), true, || scan_projects(&projects));
                 drop(_op);
                 watchers.report_scan(&handle, &scan);
                 for created in scan.snapshots_created {
@@ -2442,7 +2497,7 @@ fn normalize_maintenance(
     let start = normalize_date_input(m.start)?;
     let end = normalize_date_input(m.end)?;
     if matches!((&start, &end), (Some(s), Some(e)) if s > e) {
-        return Err("유지보수 시작일이 마감일보다 늦습니다.".into());
+        return Err(lang::pick("유지보수 시작일이 마감일보다 늦습니다.", "The maintenance start date is later than its end date.").into());
     }
     Ok(Some(foldersvn::repo::Maintenance { start, end }))
 }
@@ -2456,7 +2511,7 @@ fn normalize_handovers(handovers: Vec<foldersvn::repo::Handover>) -> Result<Vec<
         let kind = match h.kind.trim() {
             "" | "give" => "give",
             "take" => "take",
-            other => return Err(format!("알 수 없는 인수인계 종류입니다: {other}")),
+            other => return Err(foldersvn::tr!("알 수 없는 인수인계 종류입니다: {other}", "Unknown handover kind: {other}")),
         };
         let item = foldersvn::repo::Handover {
             kind: kind.to_string(),
@@ -2509,7 +2564,7 @@ fn status_from_string(s: &str) -> Result<EventStatus, String> {
     match s {
         "open" => Ok(EventStatus::Open),
         "done" => Ok(EventStatus::Done),
-        other => Err(format!("알 수 없는 상태값: {other}")),
+        other => Err(foldersvn::tr!("알 수 없는 상태값: {other}", "Unknown status: {other}")),
     }
 }
 
@@ -2573,7 +2628,7 @@ fn add_event(
     let _op = watchers.operation()?;
     let title = title.trim();
     if title.is_empty() {
-        return Err("제목은 비어있을 수 없습니다.".to_string());
+        return Err(lang::pick("제목은 비어있을 수 없습니다.", "Title cannot be empty.").to_string());
     }
     let due = normalize_date_input(due_date)?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
@@ -2616,12 +2671,12 @@ fn update_event(
 
     let ev = store
         .find_mut(event_id)
-        .ok_or_else(|| format!("이벤트를 찾을 수 없습니다: id={event_id}"))?;
+        .ok_or_else(|| foldersvn::tr!("이벤트를 찾을 수 없습니다: id={event_id}", "Event not found: id={event_id}"))?;
 
     if let Some(t) = patch.title {
         let trimmed = t.trim();
         if trimmed.is_empty() {
-            return Err("제목은 비어있을 수 없습니다.".to_string());
+            return Err(lang::pick("제목은 비어있을 수 없습니다.", "Title cannot be empty.").to_string());
         }
         ev.title = trimmed.to_string();
     }
@@ -2654,7 +2709,7 @@ fn delete_event(
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
     let mut store = EventStore::load(&repo.root).map_err(|e| e.to_string())?;
     if !store.remove(event_id) {
-        return Err(format!("이벤트를 찾을 수 없습니다: id={event_id}"));
+        return Err(foldersvn::tr!("이벤트를 찾을 수 없습니다: id={event_id}", "Event not found: id={event_id}"));
     }
     store.save(&repo.root).map_err(|e| e.to_string())?;
     Ok(())
@@ -2708,8 +2763,7 @@ fn get_snapshot_days(project_path: String) -> Result<SnapshotDaysResponse, Strin
             }
             None
         }
-        Err(e) => Some(format!("날짜 메모를 읽지 못했습니다.
-{e:#}")),
+        Err(e) => Some(foldersvn::tr!("날짜 메모를 읽지 못했습니다.\n{e:#}", "Could not read date notes.\n{e:#}")),
     };
     Ok(SnapshotDaysResponse {
         today: Local::now().format("%Y-%m-%d").to_string(),
@@ -2794,7 +2848,7 @@ fn get_project_calendar(
     month: u32,
 ) -> Result<ProjectCalendarResponse, String> {
     if !(1..=12).contains(&month) {
-        return Err(format!("월 범위가 올바르지 않습니다: {month}"));
+        return Err(foldersvn::tr!("월 범위가 올바르지 않습니다: {month}", "Invalid month: {month}"));
     }
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
     let today = Local::now().format("%Y-%m-%d").to_string();
@@ -2837,7 +2891,7 @@ fn get_project_calendar(
         Ok(store) => (store, None),
         Err(e) => (
             EventStore::default(),
-            Some(format!("일정 파일을 읽지 못해 일정을 표시하지 않았습니다.\n{e:#}")),
+            Some(foldersvn::tr!("일정 파일을 읽지 못해 일정을 표시하지 않았습니다.\n{e:#}", "Could not read the schedule file, so events are not shown.\n{e:#}")),
         ),
     };
     let month_prefix = format!("{year:04}-{month:02}-");
@@ -2989,7 +3043,7 @@ struct CentralChange {
 impl CentralChange {
     fn load(path: &str) -> Result<Self, String> {
         let new_root = std::fs::canonicalize(path.trim())
-            .map_err(|e| format!("선택한 폴더를 열 수 없습니다: {e}"))?;
+            .map_err(|e| foldersvn::tr!("선택한 폴더를 열 수 없습니다: {e}", "Cannot open the selected folder: {e}"))?;
         let registered = Registry::load().map_err(|e| e.to_string())?.projects;
         relocate::validate_central_location(&new_root, &registered).map_err(|e| e.to_string())?;
         let old_root = CentralConfig::load()
@@ -3060,12 +3114,12 @@ fn preview_central_change(path: String) -> Result<CentralChangePreview, String> 
                 .collect();
             preview.needs_choice = preview.move_count > 0 || preview.restart_count > 0;
             if plan.projects.is_empty() {
-                preview.move_blocked = Some("이동할 수 있는 기존 데이터가 없습니다.".into());
+                preview.move_blocked = Some(lang::pick("이동할 수 있는 기존 데이터가 없습니다.", "There is no existing data that can be moved.").into());
             } else if plan.required_bytes > 0 {
                 preview.move_blocked = match preview.free_bytes {
-                    None => Some("새 보관소의 여유 공간을 확인할 수 없습니다.".into()),
+                    None => Some(lang::pick("새 보관소의 여유 공간을 확인할 수 없습니다.", "Cannot check free space in the new storage.").into()),
                     Some(free) if free < plan.required_bytes => {
-                        Some("새 보관소의 여유 공간이 부족합니다.".into())
+                        Some(lang::pick("새 보관소의 여유 공간이 부족합니다.", "Not enough free space in the new storage.").into())
                     }
                     Some(_) => None,
                 };
@@ -3087,7 +3141,7 @@ fn set_central_root(
     mode: CentralChangeMode,
 ) -> Result<SetCentralOutcome, String> {
     watchers.run_exclusive(&app, || {
-        with_progress(&app, "보관소 변경".into(), || change_central_root(&path, mode))
+        with_progress(&app, lang::pick("보관소 변경", "Change storage").into(), || change_central_root(&path, mode))
     })
 }
 
@@ -3108,7 +3162,7 @@ fn change_central_root(path: &str, mode: CentralChangeMode) -> Result<SetCentral
         CentralChangeMode::Move => {
             let plan = change.plan().map_err(|e| format!("{e:#}"))?;
             if plan.projects.is_empty() {
-                return Err("이동할 수 있는 기존 데이터가 없습니다.".into());
+                return Err(lang::pick("이동할 수 있는 기존 데이터가 없습니다.", "There is no existing data that can be moved.").into());
             }
             let moved = relocate::execute_move(&plan, &change.new_root, || change.save_config())
                 .map_err(|e| format!("{e:#}"))?;
@@ -3122,7 +3176,7 @@ fn change_central_root(path: &str, mode: CentralChangeMode) -> Result<SetCentral
             outcome.failed = plan
                 .broken
                 .iter()
-                .map(|p| format!("{}: 기존 데이터를 찾을 수 없음", p.display()))
+                .map(|p| foldersvn::tr!("{}: 기존 데이터를 찾을 수 없음", "{}: existing data not found", p.display()))
                 .collect();
         }
         CentralChangeMode::Fresh => {
@@ -3158,8 +3212,9 @@ fn configured_root() -> Result<Option<PathBuf>, String> {
         .map_err(|e| e.to_string())?
         .central_root;
     match root {
-        Some(root) if !central::is_central_root(&root) => Err(format!(
+        Some(root) if !central::is_central_root(&root) => Err(foldersvn::tr!(
             "중앙 보관소를 찾을 수 없습니다: {}\n보관소 위치를 먼저 선택하세요.",
+            "Central storage not found: {}\nSelect the storage location first.",
             root.display()
         )),
         root => Ok(root),
@@ -3172,7 +3227,7 @@ fn refuse_existing_history(root: &Path, registered: &[PathBuf]) -> Result<(), St
     if plan.projects.is_empty() {
         return Ok(());
     }
-    Err("선택한 폴더에 기존 이력이 있습니다. 기존 이력에 연결하거나 다른 폴더를 선택하세요.".into())
+    Err(lang::pick("선택한 폴더에 기존 이력이 있습니다. 기존 이력에 연결하거나 다른 폴더를 선택하세요.", "The selected folder already has history. Connect to the existing history or select another folder.").into())
 }
 
 #[derive(Serialize)]
@@ -3247,7 +3302,7 @@ fn start_fresh_store(
     path: Option<String>,
 ) -> Result<SetCentralOutcome, String> {
     watchers.run_exclusive(&app, || {
-        with_progress(&app, "새 보관소 첫 스냅샷".into(), || restart_missing(path))
+        with_progress(&app, lang::pick("새 보관소 첫 스냅샷", "First snapshot in new storage").into(), || restart_missing(path))
     })
 }
 
@@ -3262,9 +3317,9 @@ fn restart_missing(path: Option<String>) -> Result<SetCentralOutcome, String> {
         (Some(root), None) => (root, false),
         (None, Some(path)) => (CentralChange::load(&path)?.new_root, true),
         (Some(_), Some(_)) => {
-            return Err("보관소를 다시 찾았습니다. 상태를 다시 확인하세요.".into());
+            return Err(lang::pick("보관소를 다시 찾았습니다. 상태를 다시 확인하세요.", "Storage was found again. Check the status again.").into());
         }
-        (None, None) => return Err("새 보관소로 쓸 폴더를 선택하세요.".into()),
+        (None, None) => return Err(lang::pick("새 보관소로 쓸 폴더를 선택하세요.", "Select a folder to use as the new storage.").into()),
     };
     refuse_existing_history(&root, &registered)?;
     if is_new {
@@ -3343,7 +3398,7 @@ fn migrate_project_to_central(
 
 fn migrate_project(project_path: String) -> Result<String, String> {
     let root = configured_root()?
-        .ok_or_else(|| "중앙 저장소가 지정되지 않았습니다.".to_string())?;
+        .ok_or_else(|| lang::pick("중앙 저장소가 지정되지 않았습니다.", "Central storage is not set.").to_string())?;
     let p = PathBuf::from(&project_path);
     let display = p
         .file_name()
@@ -3364,7 +3419,7 @@ fn migrate_all_to_central(
 
 fn migrate_all_projects() -> Result<Vec<MigrationItem>, String> {
     let root = configured_root()?
-        .ok_or_else(|| "중앙 저장소가 지정되지 않았습니다.".to_string())?;
+        .ok_or_else(|| lang::pick("중앙 저장소가 지정되지 않았습니다.", "Central storage is not set.").to_string())?;
     let reg = Registry::load().map_err(|e| e.to_string())?;
     let mut items = Vec::new();
     for p in &reg.projects {
@@ -3382,7 +3437,7 @@ fn migrate_all_projects() -> Result<Vec<MigrationItem>, String> {
                 project_path: p.display().to_string(),
                 project_id: None,
                 skipped: true,
-                error: Some("초기화되지 않은 폴더".into()),
+                error: Some(lang::pick("초기화되지 않은 폴더", "Folder not initialized").into()),
             });
             continue;
         }
@@ -3412,7 +3467,7 @@ fn migrate_all_projects() -> Result<Vec<MigrationItem>, String> {
 #[tauri::command(async)]
 fn scan_central_projects_cmd() -> Result<Vec<CentralProjectResponse>, String> {
     let root = configured_root()?
-        .ok_or_else(|| "중앙 저장소가 지정되지 않았습니다.".to_string())?;
+        .ok_or_else(|| lang::pick("중앙 저장소가 지정되지 않았습니다.", "Central storage is not set.").to_string())?;
     let metas = central::scan_central_projects(&root).map_err(|e| e.to_string())?;
     let reg = Registry::load().map_err(|e| e.to_string())?;
     let out = metas
@@ -3458,7 +3513,7 @@ impl ArchiveSource {
                 let root = CentralConfig::load()
                     .map_err(|e| e.to_string())?
                     .central_root
-                    .ok_or("중앙 저장소가 지정되지 않았습니다.")?;
+                    .ok_or(lang::pick("중앙 저장소가 지정되지 않았습니다.", "Central storage is not set."))?;
                 Archive::open_central(&root, id)
             }
         }
@@ -3480,7 +3535,7 @@ fn plan_assembly(
 ) -> Result<AssemblyPlan, String> {
     let _op = watchers.operation()?;
     let archive = source.open()?;
-    with_progress(&app, format!("#{snapshot_id} 조각 검사"), || {
+    with_progress(&app, foldersvn::tr!("#{snapshot_id} 조각 검사", "Check pieces #{snapshot_id}"), || {
         archive.plan_assembly(snapshot_id)
     })
     .map_err(|e| format!("{e:#}"))
@@ -3501,7 +3556,7 @@ fn assemble_snapshot(
     // 감시 중인 폴더나 보관소 안에 조립하면 조립한 파일이 다시 백업되거나 데이터와 섞인다.
     let mut keep_out = Registry::load().map_err(|e| e.to_string())?.projects;
     keep_out.extend(CentralConfig::load().map_err(|e| e.to_string())?.central_root);
-    with_progress(&app, format!("#{} 조립", plan.snapshot_id), || {
+    with_progress(&app, foldersvn::tr!("#{} 조립", "Assemble #{}", plan.snapshot_id), || {
         archive.assemble(&plan, Path::new(&dest_path), skip_damaged, &keep_out)
     })
     .map_err(|e| format!("{e:#}"))
@@ -3570,7 +3625,7 @@ fn save_store_backup(settings: BackupSettings) -> Result<BackupSettings, String>
     let settings = settings.normalized().map_err(|e| format!("{e:#}"))?;
     if let Some(dest) = &settings.dest {
         if !dest.is_dir() {
-            return Err(format!("사본을 둘 폴더를 찾을 수 없습니다: {}", dest.display()));
+            return Err(foldersvn::tr!("사본을 둘 폴더를 찾을 수 없습니다: {}", "Backup destination folder not found: {}", dest.display()));
         }
         // 실행할 때 거부될 위치는 저장할 때 미리 거부한다.
         let keep_out = Registry::load().map_err(|e| format!("{e:#}"))?.projects;
@@ -3594,8 +3649,9 @@ fn check_backup_dest(dest: &Path, keep_out: &[PathBuf], store: Option<&Path>) ->
     for dir in keep_out.iter().chain(store.as_ref()) {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
         if dest.starts_with(&dir) || real_dest.as_ref().is_some_and(|d| d.starts_with(&dir)) {
-            return Err(format!(
+            return Err(foldersvn::tr!(
                 "보관소나 등록된 프로젝트 안에는 사본을 둘 수 없습니다: {}",
+                "The copy cannot be placed inside storage or a registered project: {}",
                 explorer_path(&dest)
             ));
         }
@@ -3603,8 +3659,9 @@ fn check_backup_dest(dest: &Path, keep_out: &[PathBuf], store: Option<&Path>) ->
     if let Some(store) = &store
         && (store.starts_with(&dest) || real_dest.as_ref().is_some_and(|d| store.starts_with(d)))
     {
-        return Err(format!(
+        return Err(foldersvn::tr!(
             "보관소가 들어 있는 폴더에는 사본을 둘 수 없습니다: {}",
+            "The copy cannot be placed in a folder that contains the storage: {}",
             explorer_path(&dest)
         ));
     }
@@ -3629,7 +3686,7 @@ fn start_store_backup(
 ) -> Result<(), String> {
     let task = app.state::<StoreBackupTask>();
     if task.running.swap(true, Ordering::SeqCst) {
-        return Err("이미 보관소 백업 중입니다.".into());
+        return Err(lang::pick("이미 보관소 백업 중입니다.", "Storage backup is already running.").into());
     }
     task.cancel.store(false, Ordering::SeqCst);
     let app = app.clone();
@@ -3689,11 +3746,14 @@ fn start_store_backup(
         app.state::<StoreBackupTask>().running.store(false, Ordering::SeqCst);
         match &error {
             Some(error) => notify::show(
-                "보관소 백업 실패",
-                &format!("{} 설정에서 재시도할 수 있습니다.", error.lines().next().unwrap_or_default()),
+                lang::pick("보관소 백업 실패", "Storage backup failed"),
+                &foldersvn::tr!("{} 설정에서 재시도할 수 있습니다.", "{} You can retry in Settings.", error.lines().next().unwrap_or_default()),
             ),
             // 직접 누른 백업은 화면에서 결과를 보므로 일정에 따른 백업만 알린다.
-            None if trigger != "manual" => notify::show("보관소 백업 완료", "보관소 사본을 만들었습니다."),
+            None if trigger != "manual" => notify::show(
+                lang::pick("보관소 백업 완료", "Storage backup complete"),
+                lang::pick("보관소 사본을 만들었습니다.", "A copy of the storage was created."),
+            ),
             None => {}
         }
         let _ = app.emit(
@@ -3721,10 +3781,10 @@ fn run_store_backup(
 
 fn backup_store(app: &tauri::AppHandle, trigger: &str) -> Result<store_backup::BackupReport, String> {
     let settings = BackupSettings::load().map_err(|e| format!("{e:#}"))?;
-    let root = configured_root()?.ok_or("중앙 보관소가 지정되지 않았습니다.")?;
+    let root = configured_root()?.ok_or(lang::pick("중앙 보관소가 지정되지 않았습니다.", "Central storage is not set."))?;
     let keep_out = Registry::load().map_err(|e| e.to_string())?.projects;
     let cancel = &app.state::<StoreBackupTask>().cancel;
-    run_with_progress(app, "보관소 백업".into(), trigger != "manual", || {
+    run_with_progress(app, lang::pick("보관소 백업", "Storage backup").into(), trigger != "manual", || {
         store_backup::run_backup(&root, &settings, &keep_out, cancel)
     })
     .map_err(|e| format!("{e:#}"))
@@ -3818,7 +3878,7 @@ impl ProjectWatcher {
                 let Err(e) = result else {
                     return;
                 };
-                let message = format!("감시를 시작하지 못했습니다.\n{e:#}");
+                let message = foldersvn::tr!("감시를 시작하지 못했습니다.\n{e:#}", "Could not start watching.\n{e:#}");
                 watchers.set_failure(&handle, &project, Some(message));
                 // 감시가 멈춘 동안의 변경은 이벤트가 없으므로 다시 시작하면 전체를 확인한다.
                 thread_check.store(true, Ordering::Relaxed);
@@ -3950,7 +4010,7 @@ impl SavingNotice {
             notify::SnapshotNotify::Off => {}
             notify::SnapshotNotify::Slow => {
                 if announced {
-                    notify::show(&format!("{} 스냅샷 저장 완료", self.name), &saved_text(id, id, 1, files));
+                    notify::show(&foldersvn::tr!("{} 스냅샷 저장 완료", "{} snapshot saved", self.name), &saved_text(id, id, 1, files));
                 }
             }
             notify::SnapshotNotify::Always => self.queue_saved(id, files),
@@ -3979,7 +4039,7 @@ impl SavingNotice {
             if done.count > 0 {
                 let files = (done.files > 0).then_some(done.files);
                 notify::show(
-                    &format!("{name} 스냅샷 저장"),
+                    &foldersvn::tr!("{name} 스냅샷 저장", "{name} snapshot saved"),
                     &saved_text(done.first, done.last, done.count, files),
                 );
             }
@@ -3988,10 +4048,14 @@ impl SavingNotice {
 }
 
 fn saved_text(first: u64, last: u64, count: usize, files: Option<usize>) -> String {
-    let what = if count == 1 { format!("회차 #{last}") } else { format!("회차 #{first}~#{last} ({count}개)") };
+    let what = if count == 1 {
+        foldersvn::tr!("회차 #{last}", "snapshot #{last}")
+    } else {
+        foldersvn::tr!("회차 #{first}~#{last} ({count}개)", "snapshots #{first}-#{last} ({count})")
+    };
     match files {
-        Some(n) => format!("{what} 를 저장했습니다. 바뀐 파일 {n}개."),
-        None => format!("{what} 를 저장했습니다."),
+        Some(n) => foldersvn::tr!("{what} 를 저장했습니다. 바뀐 파일 {n}개.", "Saved {what}. Changed files: {n}."),
+        None => foldersvn::tr!("{what} 를 저장했습니다.", "Saved {what}."),
     }
 }
 
@@ -4036,18 +4100,18 @@ impl Drop for TaskGuard<'_> {
 impl Watchers {
     fn begin_task(&self) -> Result<TaskGuard<'_>, String> {
         if self.busy.swap(true, Ordering::SeqCst) {
-            return Err("다른 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.".into());
+            return Err(lang::pick("다른 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.", "Another task is in progress. Try again after it finishes.").into());
         }
         Ok(TaskGuard(&self.busy))
     }
 
     /// 스냅샷이나 복원을 시작한다. 저장소 변경이나 종료가 진행 중이면 시작하지 않는다.
     fn operation(&self) -> Result<std::sync::RwLockReadGuard<'_, ()>, String> {
-        const MESSAGE: &str = "보관소 작업이나 종료가 진행 중입니다.";
+        let message = lang::pick("보관소 작업이나 종료가 진행 중입니다.", "A storage task or shutdown is in progress.");
         if self.writer_waiting.load(Ordering::SeqCst) {
-            return Err(MESSAGE.into());
+            return Err(message.into());
         }
-        self.operations.try_read().map_err(|_| MESSAGE.to_string())
+        self.operations.try_read().map_err(|_| message.to_string())
     }
 
     /// 감시 상태를 등록 목록에 맞춘다. 이미 감시 중인 프로젝트는 그대로 두므로
@@ -4128,10 +4192,10 @@ impl Watchers {
                 .collect();
             let mut text = "FolderSVN".to_string();
             if !saving.is_empty() {
-                text.push_str(&format!(" - {} 스냅샷 저장 중", saving.join(", ")));
+                text.push_str(&foldersvn::tr!(" - {} 스냅샷 저장 중", " - saving snapshot: {}", saving.join(", ")));
             }
             if failed > 0 {
-                text.push_str(&format!(" - 백업 실패 {failed}개"));
+                text.push_str(&foldersvn::tr!(" - 백업 실패 {failed}개", " - backup failed: {failed}"));
             }
             if let Some(tray) = handle.tray_by_id(TRAY_ID) {
                 let _ = tray.set_tooltip(Some(text));
@@ -4154,8 +4218,8 @@ impl Watchers {
         });
         if newly_failed {
             notify::show(
-                &format!("{} 백업 실패", project_name_from_path(project)),
-                "FolderSVN 을 열어 원인을 확인하세요. 성공할 때까지 자동으로 다시 시도합니다.",
+                &foldersvn::tr!("{} 백업 실패", "{} backup failed", project_name_from_path(project)),
+                lang::pick("FolderSVN 을 열어 원인을 확인하세요. 성공할 때까지 자동으로 다시 시도합니다.", "Open FolderSVN to check the cause. It will retry automatically until it succeeds."),
             );
         }
     }
@@ -4253,14 +4317,15 @@ impl Watchers {
         let deadline = Instant::now() + OPERATION_LOCK_TIMEOUT;
         loop {
             if backup.load(Ordering::SeqCst) {
-                return Err("보관소 백업 중입니다. 백업이 끝나거나 멈춘 뒤 다시 시도하세요.".into());
+                return Err(lang::pick("보관소 백업 중입니다. 백업이 끝나거나 멈춘 뒤 다시 시도하세요.", "Storage backup is running. Try again after it finishes or stops.").into());
             }
             match self.operations.try_write() {
                 Ok(guard) => return Ok(guard),
                 Err(std::sync::TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) if Instant::now() >= deadline => {
-                    return Err(format!(
+                    return Err(foldersvn::tr!(
                         "진행 중인 스냅샷이나 복원이 {}분 안에 끝나지 않아 시작하지 않았습니다. 끝난 뒤 다시 시도하세요.",
+                        "A snapshot or restore in progress did not finish within {} minutes, so this did not start. Try again after it finishes.",
                         OPERATION_LOCK_TIMEOUT.as_secs() / 60
                     ));
                 }
@@ -4338,11 +4403,16 @@ fn request_quit(app: &tauri::AppHandle) {
     });
 }
 
+/// 2026-12-08: 트레이 메뉴. 언어를 바꾸면 다시 만든다.
+fn tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let open = MenuItem::with_id(app, TRAY_OPEN, lang::pick("열기", "Open"), true, None::<&str>)?;
+    let about = MenuItem::with_id(app, TRAY_ABOUT, lang::pick("프로그램 정보", "About"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, TRAY_QUIT, lang::pick("종료", "Quit"), true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &about, &quit])
+}
+
 fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, TRAY_OPEN, "열기", true, None::<&str>)?;
-    let about = MenuItem::with_id(app, TRAY_ABOUT, "프로그램 정보", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, TRAY_QUIT, "종료", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &about, &quit])?;
+    let menu = tray_menu(app)?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("FolderSVN")
@@ -4390,6 +4460,7 @@ fn lower_process_priority() {
 
 fn main() {
     lower_process_priority();
+    lang::set(load_language());
     tauri::Builder::default()
         // 이미 실행 중이면 새 프로세스는 종료되고 기존 창을 연다. 다른 플러그인보다 먼저 등록해야 한다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -4462,6 +4533,8 @@ fn main() {
             get_mirror_warning,
             set_project_color,
             get_project_stages,
+            get_language,
+            set_language,
             set_project_stage,
             reorder_projects,
             run_startup_check,

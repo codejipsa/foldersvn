@@ -50,7 +50,62 @@ const calState = {
   today: null,
 };
 
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+// 2026-12-08: 요일·달 이름과 날짜 표시는 화면 언어를 따른다. 한국어는 기존 표시 그대로.
+const IS_EN = I18N.lang === "en";
+const WEEKDAYS = IS_EN ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] : ["일", "월", "화", "수", "목", "금", "토"];
+const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DATE_LOCALE = IS_EN ? "en-US" : undefined;
+
+// 2026-12-08: 개수 문구. 영어에서 n 이 1 이면 사전의 "<키>|one" 항목을 쓴다 (params.n 기준).
+function tn(ko, params) {
+  const one = `${ko}|one`;
+  if (IS_EN && Number(params.n) === 1 && I18N.has(one)) return t(one, params);
+  return t(ko, params);
+}
+
+// 2026-12-08: 같은 한국어가 화면마다 다른 영어일 때 사전의 "<키>|<문맥>" 항목을 먼저 쓴다.
+function tc(ko, context) {
+  const key = `${ko}|${context}`;
+  return IS_EN && I18N.has(key) ? t(key) : t(ko);
+}
+
+// 2026-12-08: 백엔드가 한국어로 저장한 자동 회차 설명을 영어 화면에서만 바꿔 보여준다. 저장값은 그대로.
+const AUTO_NOTES_EN = [
+  [/^자동 스냅샷 \((\d+)개 변경 이벤트\)$/, (m) => `Auto snapshot (${m[1]} change ${m[1] === "1" ? "event" : "events"})`],
+  [/^자동 스냅샷 \(감시 오류 후 확인\)$/, () => "Auto snapshot (check after watch error)"],
+  [/^자동 스냅샷 \(다시 확인\)$/, () => "Auto snapshot (recheck)"],
+  [/^수동 스냅샷$/, () => "Manual snapshot"],
+  [/^초기 등록 스냅샷$/, () => "Initial snapshot at registration"],
+  [/^오프라인 중 변경 자동 감지$/, () => "Changes detected while the app was off"],
+  [/^정밀 검사로 변경 감지$/, () => "Changes found by full scan"],
+  [/^변경 확인으로 감지$/, () => "Changes found by check"],
+  [/^보관소 변경 후 첫 스냅샷$/, () => "First snapshot after storage change"],
+  [/^새로 시작한 첫 스냅샷$/, () => "First snapshot after starting fresh"],
+  [/^롤백 → 스냅샷 #(\d+)$/, (m) => `Rollback → snapshot #${m[1]}`],
+  [/^선택 복원 → 스냅샷 #(\d+) 일부 파일$/, (m) => `Selective restore → some files of snapshot #${m[1]}`],
+  [/^롤백 전 자동 보존 \(#(\d+) 로 복구\)$/, (m) => `Auto-saved before rollback (restoring #${m[1]})`],
+  [/^선택 복원 전 자동 보존 \(#(\d+) 일부 파일 복구\)$/, (m) => `Auto-saved before selective restore (some files of #${m[1]})`],
+  [/^멈춘 롤백을 이어서 하기 전 자동 보존 \(#(\d+) 로 복구\)$/, (m) => `Auto-saved before resuming the stopped rollback (restoring #${m[1]})`],
+  [/^멈춘 롤백을 취소하기 전 자동 보존 \(#(\d+) 로 복구\)$/, (m) => `Auto-saved before canceling the stopped rollback (restoring #${m[1]})`],
+  [/^되돌리기 전 자동 보존 \(#(\d+) 로 복구\)$/, (m) => `Auto-saved before undo (restoring #${m[1]})`],
+  [/^다시하기 전 자동 보존 \(#(\d+) 로 복구\)$/, (m) => `Auto-saved before redo (restoring #${m[1]})`],
+];
+
+function noteText(note) {
+  const text = String(note ?? "");
+  if (!IS_EN) return text;
+  for (const [pattern, english] of AUTO_NOTES_EN) {
+    const m = text.match(pattern);
+    if (m) return english(m);
+  }
+  return text;
+}
+
+// 2026-12-08: 사용자 데이터(이름·경로·메모)를 담는 요소는 화면 번역에서 뺀다.
+function skipI18n(el) {
+  el.setAttribute("data-i18n-skip", "");
+  return el;
+}
 
 const $projectList = document.getElementById("project-list");
 const $projectView = document.getElementById("project-view");
@@ -193,10 +248,19 @@ function periodText(start, end) {
   }
   const parts = [];
   const years = Math.floor(months / 12);
+  const total = daysBetweenYmd(start, after);
+  if (IS_EN) {
+    // 2026-12-08: 영어는 단수·복수 단위로 적는다. "6 months (181 days)".
+    const unit = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    if (years) parts.push(unit(years, "year", "years"));
+    if (months % 12) parts.push(unit(months % 12, "month", "months"));
+    if (days || parts.length === 0) parts.push(unit(days, "day", "days"));
+    return `${parts.join(" ")} (${unit(total, "day", "days")})`;
+  }
   if (years) parts.push(`${years}년`);
   if (months % 12) parts.push(`${months % 12}개월`);
   if (days || parts.length === 0) parts.push(`${days}일`);
-  return `${parts.join(" ")} (${daysBetweenYmd(start, after)}일)`;
+  return `${parts.join(" ")} (${total}일)`;
 }
 
 /** 2026-12-04: 유지보수 시작일. 따로 정하지 않았으면 개발 종료 다음 날. */
@@ -213,31 +277,31 @@ function devSummary(dates, today) {
   if (!s && !e) return "";
   if (s && e) {
     const whole = periodText(s, e);
-    if (today > e) return `개발 ${s} ~ ${e} · 개발기간 ${whole} · 완료`;
-    if (today < s) return `개발 ${s} ~ ${e} · 예정 ${whole} · 시작 D-${daysBetweenYmd(today, s)}`;
-    return `개발 ${s} ~ ${e} · 전체 ${whole} · 지금까지 ${periodText(s, today)}`;
+    if (today > e) return t("개발 {s} ~ {e} · 개발기간 {whole} · 완료", { s, e, whole });
+    if (today < s) return t("개발 {s} ~ {e} · 예정 {whole} · 시작 D-{v}", { s, e, whole, v: daysBetweenYmd(today, s) });
+    return t("개발 {s} ~ {e} · 전체 {whole} · 지금까지 {v}", { s, e, whole, v: periodText(s, today) });
   }
-  if (s) return today < s ? `개발 ${s}부터 예정` : `개발 ${s} ~ 진행 중 · 지금까지 ${periodText(s, today)}`;
-  return `개발 ~ ${e} 종료 예정`;
+  if (s) return today < s ? t("개발 {s}부터 예정", { s }) : t("개발 {s} ~ 진행 중 · 지금까지 {v}", { s, v: periodText(s, today) });
+  return t("개발 ~ {e} 종료 예정", { e });
 }
 
 function maintSummary(dates, today) {
   const m = dates.maintenance;
   if (!m) return "";
   const start = maintStartOf(dates);
-  if (!start) return "유지보수 · 시작일 미정 (개발 종료일을 넣거나 시작일을 지정하세요)";
-  if (today < start) return `유지보수 ${start}부터 예정${m.end ? ` ~ ${m.end} 마감` : ""}`;
-  if (!m.end) return `유지보수 ${start} ~ 현재 진행 중 · ${periodText(start, today)}째`;
-  if (m.end < start) return `유지보수 ${start} ~ ${m.end} · 마감일이 시작일보다 빠릅니다`;
-  if (today > m.end) return `유지보수 ${start} ~ ${m.end} 마감 · 유지기간 ${periodText(start, m.end)}`;
-  return `유지보수 ${start} ~ ${m.end} 마감 예정 · 지금까지 ${periodText(start, today)} · 마감 D-${daysBetweenYmd(today, m.end)}`;
+  if (!start) return t("유지보수 · 시작일 미정 (개발 종료일을 넣거나 시작일을 지정하세요)");
+  if (today < start) return m.end ? t("유지보수 {start}부터 예정 ~ {end} 마감", { start, end: m.end }) : t("유지보수 {start}부터 예정", { start });
+  if (!m.end) return t("유지보수 {start} ~ 현재 진행 중 · {v}째", { start, v: periodText(start, today) });
+  if (m.end < start) return t("유지보수 {start} ~ {end} · 마감일이 시작일보다 빠릅니다", { start, end: m.end });
+  if (today > m.end) return t("유지보수 {start} ~ {end} 마감 · 유지기간 {v}", { start, end: m.end, v: periodText(start, m.end) });
+  return t("유지보수 {start} ~ {end} 마감 예정 · 지금까지 {v} · 마감 D-{v2}", { start, end: m.end, v: periodText(start, today), v2: daysBetweenYmd(today, m.end) });
 }
 
 function handoverText(h) {
   const who = `${h.from || "?"} → ${h.to || "?"}`;
   // 2026-12-04: 넘겨받은 기록은 "인수", 넘겨준 기록은 "인계"로 적는다.
-  const label = h.kind === "take" ? "인수(넘겨받음)" : "인계(넘겨줌)";
-  return `${label} ${h.date || "날짜 미정"} · ${who}${h.note ? ` · ${h.note}` : ""}`;
+  const label = h.kind === "take" ? t("인수(넘겨받음)") : t("인계(넘겨줌)");
+  return `${label} ${h.date || t("날짜 미정")} · ${who}${h.note ? ` · ${h.note}` : ""}`;
 }
 
 function datesFromModal() {
@@ -285,7 +349,7 @@ function addHandoverRow(h = {}) {
     if (type === "date") {
       input.min = "1900-01-01";
       input.max = "9999-12-31";
-      input.title = "넘긴 날짜";
+      input.title = t("넘긴 날짜");
     } else {
       input.maxLength = 500;
     }
@@ -293,15 +357,15 @@ function addHandoverRow(h = {}) {
   };
   const kind = document.createElement("select");
   kind.className = "ho-kind";
-  for (const [value, label] of [["give", "넘겨줌"], ["take", "넘겨받음"]]) {
+  for (const [value, label] of [["give", t("넘겨줌")], ["take", t("넘겨받음")]]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = label;
     kind.append(option);
   }
   kind.value = h.kind === "take" ? "take" : "give";
-  kind.title = "넘겨줌: 내가 맡던 것을 다른 사람에게 / 넘겨받음: 전 담당자(퇴사자 등)에게서 받음";
-  const remove = scopeElement("button", "ghost-sm ho-remove", "삭제");
+  kind.title = t("넘겨줌: 내가 맡던 것을 다른 사람에게 / 넘겨받음: 전 담당자(퇴사자 등)에게서 받음");
+  const remove = scopeElement("button", "ghost-sm ho-remove", t("삭제"));
   remove.type = "button";
   remove.addEventListener("click", () => row.remove());
   const from = field("ho-from", "text", h.from, "");
@@ -309,8 +373,8 @@ function addHandoverRow(h = {}) {
   // 2026-12-04: 종류에 따라 칸 안내 글자를 바꾼다.
   const hint = () => {
     const take = kind.value === "take";
-    from.placeholder = take ? "전 담당자 (퇴사자 등)" : "담당자 (나)";
-    to.placeholder = take ? "넘겨받은 사람 (나)" : "넘겨받은 사람";
+    from.placeholder = take ? t("전 담당자 (퇴사자 등)") : t("담당자 (나)");
+    to.placeholder = take ? t("넘겨받은 사람 (나)") : t("넘겨받은 사람");
   };
   kind.addEventListener("change", hint);
   hint();
@@ -320,7 +384,7 @@ function addHandoverRow(h = {}) {
     from,
     scopeElement("span", "ho-arrow", "→"),
     to,
-    field("ho-note", "text", h.note, "메모 (선택)"),
+    field("ho-note", "text", h.note, t("메모 (선택)")),
     remove,
   );
   $handoverList.append(row);
@@ -368,11 +432,11 @@ function applyPendingCounts() {
 function renderProjectPending(info) {
   const count = info ? info.pending_changes : null;
   if (info && pendingErrors.has(info.path) && !pendingChecking.has(info.path)) {
-    $projPending.textContent = "변경 사항을 확인하지 못했습니다";
+    $projPending.textContent = t("변경 사항을 확인하지 못했습니다");
   } else if (count > 0) {
-    $projPending.textContent = `${count}개 미반영 변경`;
+    $projPending.textContent = tn("{n}개 미반영 변경", { n: count });
   } else if (info && count == null && pendingChecking.has(info.path)) {
-    $projPending.textContent = "변경 사항 확인 중…";
+    $projPending.textContent = t("변경 사항 확인 중…");
   } else {
     $projPending.textContent = "";
   }
@@ -474,7 +538,7 @@ async function refreshProjects(options = {}) {
   } catch (e) {
     projectsLoaded = true;
     renderProjectList();
-    toast(`목록 조회 실패: ${e}`, true);
+    toast(t("목록 조회 실패: {e}", { e }), true);
   }
   await checkMissingStore();
 }
@@ -492,10 +556,10 @@ async function refreshBackupFailures() {
     renderProjectList();
     renderBackupBanner();
     if (added.length > 0) {
-      toast(`백업 실패 · ${added.map((path) => path.split(/[\\/]/).pop()).join(", ")}`, true);
+      toast(t("백업 실패 · {v}", { v: added.map((path) => path.split(/[\\/]/).pop()).join(", ") }), true);
     }
   } catch (e) {
-    toast(`백업 상태 조회 실패: ${e}`, true);
+    toast(t("백업 상태 조회 실패: {e}", { e }), true);
   }
 }
 
@@ -515,7 +579,7 @@ function renderProjectList() {
   }
   $projectList.innerHTML = "";
   if (state.projects.length === 0 && !projectsLoaded) {
-    $projectList.innerHTML = '<li class="list-loading muted">프로젝트 목록을 불러오는 중입니다…</li>';
+    $projectList.innerHTML = `<li class="list-loading muted">${t("프로젝트 목록을 불러오는 중입니다…")}</li>`;
     return;
   }
   state.projects.forEach((p, index) => {
@@ -530,73 +594,79 @@ function renderProjectList() {
     const title = document.createElement("span");
     title.className = "proj-title";
     title.append(projectDot(p.path), document.createTextNode(p.name));
+    skipI18n(title);
     name.appendChild(title);
     if (p.link_missing) {
       const badge = document.createElement("span");
       badge.className = "badge badge-warn";
-      badge.textContent = "끊김";
-      badge.title = "보관소를 찾을 수 없어 자동 백업이 중지됐습니다.";
+      badge.textContent = t("끊김");
+      badge.title = t("보관소를 찾을 수 없어 자동 백업이 중지됐습니다.");
       name.appendChild(badge);
     } else if (backupFailures[p.path]) {
       const badge = document.createElement("span");
       badge.className = "badge badge-warn";
-      badge.textContent = "백업 실패";
+      badge.textContent = t("백업 실패");
       badge.title = backupFailures[p.path];
       name.appendChild(badge);
     } else if (p.restore_pending) {
       const badge = document.createElement("span");
       badge.className = "badge badge-warn";
-      badge.textContent = "롤백 중단";
-      badge.title = "롤백이 끝나지 않았습니다. 이어서 롤백하거나 롤백 전으로 되돌리세요.";
+      badge.textContent = t("롤백 중단");
+      badge.title = t("롤백이 끝나지 않았습니다. 이어서 롤백하거나 롤백 전으로 되돌리세요.");
       name.appendChild(badge);
     } else if (p.awaiting_baseline) {
       const badge = document.createElement("span");
       badge.className = "badge badge-baseline";
-      badge.textContent = "확정 전";
-      badge.title = "자동 백업 꺼짐. 최초 확정하면 시작됩니다.";
+      badge.textContent = t("확정 전");
+      badge.title = t("자동 백업 꺼짐. 최초 확정하면 시작됩니다.");
       name.appendChild(badge);
     } else if (pendingErrors.has(p.path) && !pendingChecking.has(p.path)) {
       const badge = document.createElement("span");
       badge.className = "badge badge-warn";
-      badge.textContent = "확인 실패";
-      badge.title = `${displayText(pendingErrors.get(p.path))}\n오른쪽 클릭 → 지금 확인으로 다시 시도할 수 있습니다.`;
+      badge.textContent = t("확인 실패");
+      badge.title = t("{v}\n오른쪽 클릭 → 지금 확인으로 다시 시도할 수 있습니다.", { v: displayText(pendingErrors.get(p.path)) });
       name.appendChild(badge);
     } else if (p.startup_check === false && p.pending_changes == null) {
       const badge = document.createElement("span");
       badge.className = "badge badge-muted";
-      badge.textContent = "수동";
-      badge.title = "켤 때 자동으로 확인하지 않습니다. 오른쪽 클릭 → 지금 확인";
+      badge.textContent = t("수동");
+      badge.title = t("켤 때 자동으로 확인하지 않습니다. 오른쪽 클릭 → 지금 확인");
       name.appendChild(badge);
     } else if (p.pending_changes == null && pendingChecking.has(p.path)) {
       const badge = document.createElement("span");
       badge.className = "badge badge-muted";
-      badge.textContent = "확인 중";
-      badge.title = "바뀐 파일을 확인하는 중입니다";
+      badge.textContent = t("확인 중");
+      badge.title = t("바뀐 파일을 확인하는 중입니다");
       name.appendChild(badge);
     } else if (p.pending_changes && p.pending_changes > 0) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = `●${p.pending_changes}`;
-      badge.title = "미반영 변경";
+      badge.title = t("미반영 변경");
       name.appendChild(badge);
     }
 
     const meta = document.createElement("div");
     meta.className = "proj-meta";
     const last = p.last_snapshot_time ? `  ·  ${p.last_snapshot_time}` : "";
-    meta.textContent = `${p.snapshot_count}개 스냅샷${last}`;
+    meta.textContent = tn("{n}개 스냅샷{last}", { n: p.snapshot_count, last });
 
     const rank = scopeElement("div", "proj-rank", "");
     rank.append(scopeElement("span", "proj-rank-num", String(index + 1)));
-    if (stage) rank.append(scopeElement("span", `proj-stage stage-${stage}`, stageLabel(stage)));
-    rank.title = "끌어서 순서를 바꿀 수 있습니다";
+    if (stage) {
+      // 2026-12-08: 순번 칸이 좁으므로 영어에서는 줄인 이름을 쓰고 전체 이름은 title 로 보인다.
+      const chip = scopeElement("span", `proj-stage stage-${stage}`, IS_EN ? STAGE_SHORT_EN[stage] || stageLabel(stage) : stageLabel(stage));
+      chip.title = stageLabel(stage);
+      rank.append(chip);
+    }
+    rank.title = t("끌어서 순서를 바꿀 수 있습니다");
     const body = scopeElement("div", "proj-body", "");
     body.appendChild(name);
     // display_name 이 설정된 경우에만 폴더명을 별도로 노출
     if (p.display_name && p.folder_name && p.display_name !== p.folder_name) {
       const folderLine = document.createElement("div");
       folderLine.className = "proj-meta";
-      folderLine.textContent = `폴더: ${p.folder_name}`;
+      folderLine.textContent = t("폴더: {folder_name}", { folder_name: p.folder_name });
       body.appendChild(folderLine);
     }
     body.appendChild(meta);
@@ -703,7 +773,7 @@ async function onProjectDragEnd() {
   } catch (e) {
     state.projects = before;
     renderProjectList();
-    toast(`순서를 바꾸지 못했습니다: ${e}`, true);
+    toast(t("순서를 바꾸지 못했습니다: {e}", { e }), true);
     await refreshProjects();
   }
 }
@@ -711,9 +781,11 @@ async function onProjectDragEnd() {
 // ---- 2026-12-04: 프로젝트 단계 ----
 
 const PROJECT_STAGES = [
-  ["start", "시작"], ["prototype", "시제품"], ["develop", "개발단계"],
-  ["build", "구축단계"], ["done", "완료단계"], ["maintain", "유지단계"],
+  ["start", t("시작")], ["prototype", t("시제품")], ["develop", t("개발단계")],
+  ["build", t("구축단계")], ["done", t("완료단계")], ["maintain", t("유지단계")],
 ];
+// 2026-12-08: 왼쪽 목록 순번 아래에 들어가는 영어 단계 이름.
+const STAGE_SHORT_EN = { start: "Start", prototype: "Proto", develop: "Dev", build: "Build", done: "Done", maintain: "Maint" };
 const projectStages = new Map();
 
 function setProjectStages(stages) {
@@ -733,21 +805,21 @@ async function changeProjectStage(project, stage) {
     else projectStages.delete(project.path);
     renderProjectList();
   } catch (e) {
-    toast(`단계를 바꾸지 못했습니다: ${e}`, true);
+    toast(t("단계를 바꾸지 못했습니다: {e}", { e }), true);
   }
 }
 
 /** 메뉴 안의 단계 고르기. 누르면 바로 바꾸고, 지금 단계를 다시 누르면 지운다. */
 function stageChoiceRow(item) {
   const row = scopeElement("div", "ctx-stage-row", "");
-  row.append(scopeElement("span", "ctx-swatch-label", "단계"));
+  row.append(scopeElement("span", "ctx-swatch-label", t("단계")));
   const grid = scopeElement("div", "ctx-stage-grid", "");
   for (const [key, label] of PROJECT_STAGES) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `ctx-stage-pick stage-${key}${item.current === key ? " current" : ""}`;
     btn.textContent = label;
-    btn.title = item.current === key ? `${label} (지금) · 다시 누르면 지웁니다` : label;
+    btn.title = item.current === key ? t("{label} (지금) · 다시 누르면 지웁니다", { label }) : label;
     btn.addEventListener("click", () => {
       closeCtxMenu();
       item.onPick(item.current === key ? null : key);
@@ -783,28 +855,28 @@ function openProjectCtxMenu(x, y, project) {
   const usable = !project.link_missing;
   const auto = project.startup_check !== false;
   let checkBlocked = "";
-  if (!usable) checkBlocked = "보관소를 찾을 수 없습니다";
-  else if (project.restore_pending) checkBlocked = "중간에 멈춘 롤백을 먼저 처리하세요";
-  else if (project.awaiting_baseline && project.snapshot_count > 0) checkBlocked = "최초 확정한 뒤 사용할 수 있습니다";
-  else if (projectChecking.has(project.path) || pendingInFlight.has(project.path)) checkBlocked = "확인하는 중입니다";
+  if (!usable) checkBlocked = t("보관소를 찾을 수 없습니다");
+  else if (project.restore_pending) checkBlocked = t("중간에 멈춘 롤백을 먼저 처리하세요");
+  else if (project.awaiting_baseline && project.snapshot_count > 0) checkBlocked = t("최초 확정한 뒤 사용할 수 있습니다");
+  else if (projectChecking.has(project.path) || pendingInFlight.has(project.path)) checkBlocked = t("확인하는 중입니다");
   openMenu(x, y, [
-    { label: "별명 설정", onClick: () => openRenameModal(project) },
-    { label: "별명 지우기", disabled: !project.display_name, onClick: () => clearProjectDisplayName(project.path) },
+    { label: t("별명 설정"), onClick: () => openRenameModal(project) },
+    { label: t("별명 지우기"), disabled: !project.display_name, onClick: () => clearProjectDisplayName(project.path) },
     "-",
-    { label: "지금 확인", disabled: Boolean(checkBlocked), title: checkBlocked || "앱이 꺼져 있던 동안 바뀐 파일을 지금 확인합니다", onClick: () => checkProjectNow(project, false) },
-    { label: "정밀 검사", disabled: Boolean(checkBlocked), title: checkBlocked || "저장해 둔 기록을 쓰지 않고 모든 파일을 다시 읽습니다", onClick: () => checkProjectNow(project, true) },
+    { label: t("지금 확인"), disabled: Boolean(checkBlocked), title: checkBlocked || t("앱이 꺼져 있던 동안 바뀐 파일을 지금 확인합니다"), onClick: () => checkProjectNow(project, false) },
+    { label: t("정밀 검사"), disabled: Boolean(checkBlocked), title: checkBlocked || t("저장해 둔 기록을 쓰지 않고 모든 파일을 다시 읽습니다"), onClick: () => checkProjectNow(project, true) },
     {
-      label: auto ? "켤 때 자동 확인 끄기" : "켤 때 자동 확인 켜기",
+      label: auto ? t("켤 때 자동 확인 끄기") : t("켤 때 자동 확인 켜기"),
       disabled: !usable,
-      title: "끄면 앱을 켤 때 이 프로젝트는 확인하지 않습니다. 켜져 있는 동안의 실시간 감시는 그대로 합니다.",
+      title: t("끄면 앱을 켤 때 이 프로젝트는 확인하지 않습니다. 켜져 있는 동안의 실시간 감시는 그대로 합니다."),
       onClick: () => setProjectStartupCheck(project, !auto),
     },
     "-",
-    { label: "경로 복사", onClick: () => copyText(displayPath(project.path)) },
+    { label: t("경로 복사"), onClick: () => copyText(displayPath(project.path)) },
     {
-      label: "원본소스 이관하기…",
+      label: t("원본소스 이관하기…"),
       disabled: !usable || project.restore_pending,
-      title: !usable ? "보관소를 찾을 수 없습니다" : project.restore_pending ? "중간에 멈춘 롤백을 먼저 처리하세요" : "원본 폴더를 다른 위치로 옮기고 그대로 이어서 백업합니다",
+      title: !usable ? t("보관소를 찾을 수 없습니다") : project.restore_pending ? t("중간에 멈춘 롤백을 먼저 처리하세요") : t("원본 폴더를 다른 위치로 옮기고 그대로 이어서 백업합니다"),
       onClick: () => openSourceMove(project),
     },
     "-",
@@ -815,22 +887,22 @@ function openProjectCtxMenu(x, y, project) {
       current: colorOf(project.path).toLowerCase(),
       onPick: (color) => changeProjectColor(project, color),
     },
-    { label: "다른 색 고르기…", color: colorOf(project.path), title: "윈도우 색 선택 창에서 원하는 색을 고릅니다", onClick: () => pickProjectColor(project) },
+    { label: t("다른 색 고르기…"), color: colorOf(project.path), title: t("윈도우 색 선택 창에서 원하는 색을 고릅니다"), onClick: () => pickProjectColor(project) },
   ]);
 }
 
 async function checkProjectNow(project, precise) {
   if (precise && !confirm(
-    `${project.name}\n\n저장해 둔 기록을 쓰지 않고 모든 파일을 다시 읽어 확인합니다.\n` +
-      "파일이 많으면 오래 걸리며, 진행 상황은 작업 창에 표시됩니다. 계속할까요?"
+    t("{name}\n\n저장해 둔 기록을 쓰지 않고 모든 파일을 다시 읽어 확인합니다.\n", { name: project.name }) +
+      t("파일이 많으면 오래 걸리며, 진행 상황은 작업 창에 표시됩니다. 계속할까요?")
   )) return;
   if (projectChecking.has(project.path)) return;
   projectChecking.add(project.path);
   try {
     const id = await invoke("check_project_now", { projectPath: project.path, precise });
-    toast(id ? `${project.name}: 바뀐 파일을 #${id}에 저장했습니다` : `${project.name}: 바뀐 파일이 없습니다`);
+    toast(id ? t("{name}: 바뀐 파일을 #{id}에 저장했습니다", { name: project.name, id }) : t("{name}: 바뀐 파일이 없습니다", { name: project.name }));
   } catch (e) {
-    toast(`${precise ? "정밀 검사" : "확인"} 실패: ${e}`, true);
+    toast(precise ? t("정밀 검사 실패: {e}", { e }) : t("확인 실패: {e}", { e }), true);
   } finally {
     projectChecking.delete(project.path);
   }
@@ -840,9 +912,9 @@ async function checkProjectNow(project, precise) {
 async function setProjectStartupCheck(project, enabled) {
   try {
     await invoke("set_project_startup_check", { projectPath: project.path, enabled });
-    toast(enabled ? `${project.name}: 켤 때 자동 확인` : `${project.name}: 켤 때 확인하지 않음 (수동)`);
+    toast(enabled ? t("{name}: 켤 때 자동 확인", { name: project.name }) : t("{name}: 켤 때 확인하지 않음 (수동)", { name: project.name }));
   } catch (e) {
-    toast(`설정 실패: ${e}`, true);
+    toast(t("설정 실패: {e}", { e }), true);
   }
   await refreshProjects();
 }
@@ -850,10 +922,10 @@ async function setProjectStartupCheck(project, enabled) {
 async function clearProjectDisplayName(projectPath) {
   try {
     await invoke("set_project_display_name", { projectPath, displayName: null });
-    toast("별명 해제됨");
+    toast(t("별명 해제됨"));
     await refreshProjects();
   } catch (e) {
-    toast(`별명 해제 실패: ${e}`, true);
+    toast(t("별명 해제 실패: {e}", { e }), true);
   }
 }
 
@@ -865,7 +937,7 @@ function openRenameModal(project) {
   const current = project.display_name || project.folder_name || project.name || "";
   $renameInput.value = current;
   if (project.folder_name) {
-    $renameFolderHint.textContent = `폴더: ${project.folder_name}`;
+    $renameFolderHint.textContent = t("폴더: {folder_name}", { folder_name: project.folder_name });
     $renameFolderHint.classList.remove("hidden");
   } else {
     $renameFolderHint.textContent = "";
@@ -896,11 +968,11 @@ async function saveRenameModal() {
       projectPath: renameModalState.projectPath,
       displayName,
     });
-    toast(displayName ? "별명 저장됨" : "별명 해제됨");
+    toast(displayName ? t("별명 저장됨") : t("별명 해제됨"));
     closeRenameModal();
     await refreshProjects();
   } catch (e) {
-    toast(`별명 저장 실패: ${e}`, true);
+    toast(t("별명 저장 실패: {e}", { e }), true);
   }
 }
 
@@ -909,6 +981,7 @@ async function selectProject(path) {
   const info = state.projects.find((p) => p.path === path);
   if (!info) return;
   $projName.textContent = info.name;
+  skipI18n($projName);
   $projPath.textContent = displayPath(info.path);
   renderProjectPending(info);
   const $orphanBanner = document.getElementById("proj-orphan-banner");
@@ -923,12 +996,12 @@ async function selectProject(path) {
   document.getElementById("btn-scope").classList.toggle("hidden", awaiting || info.link_missing);
   const $snap = document.getElementById("btn-snap");
   $snap.disabled = awaiting && info.snapshot_count > 0;
-  $snap.title = $snap.disabled ? "최초 확정한 뒤 만들 수 있습니다" : "";
+  $snap.title = $snap.disabled ? t("최초 확정한 뒤 만들 수 있습니다") : "";
   renderProjectList();
   // 끊김 상태(link_missing)에서는 중앙 저장소 참조가 실패하므로 상세 조회를 아예 건너뛴다.
   if (info.link_missing) {
     renderRestoreBanner(null);
-    $historySnaps.innerHTML = '<p class="muted history-empty">보관소를 찾을 수 없어 회차를 볼 수 없습니다.</p>';
+    $historySnaps.innerHTML = `<p class="muted history-empty">${t("보관소를 찾을 수 없어 회차를 볼 수 없습니다.")}</p>`;
     $historyDetail.innerHTML = "";
     $btnUndoRestore.disabled = true;
     $btnRedoRestore.disabled = true;
@@ -950,8 +1023,8 @@ async function loadProjectDetail(path) {
     }
 
     if (!projState.cal) {
-      $projDayBody.innerHTML = '<p class="muted">불러오는 중…</p>';
-      $projMonthEvents.innerHTML = '<p class="muted">불러오는 중…</p>';
+      $projDayBody.innerHTML = `<p class="muted">${t("불러오는 중…")}</p>`;
+      $projMonthEvents.innerHTML = `<p class="muted">${t("불러오는 중…")}</p>`;
     }
     const [dates, events, cal] = await Promise.all([
       invoke("get_project_dates", { projectPath: path }),
@@ -968,7 +1041,7 @@ async function loadProjectDetail(path) {
     projState.cal = cal || null;
     if (cal && cal.events_error && projState.eventsErrorShown !== path) {
       projState.eventsErrorShown = path;
-      toast(`일정 파일을 읽지 못해 일정은 비워 두고 보여줍니다: ${cal.events_error}`, true);
+      toast(t("일정 파일을 읽지 못해 일정은 비워 두고 보여줍니다: {events_error}", { events_error: cal.events_error }), true);
     }
 
     // 서버가 돌려준 월에 맞춰 상태 보정
@@ -994,7 +1067,7 @@ async function loadProjectDetail(path) {
     renderDaySelected(projState.selectedDate);
     renderMonthEvents(projState.cal ? projState.cal.events_this_month || [] : []);
   } catch (e) {
-    toast(`프로젝트 상세 조회 실패: ${e}`, true);
+    toast(t("프로젝트 상세 조회 실패: {e}", { e }), true);
   }
   if (projState.collect) await loadCollectDays(path);
 }
@@ -1008,8 +1081,8 @@ function applyCollectMode() {
   $projCalGridWrap.classList.toggle("hidden", on);
   $projCalMonthNav.classList.toggle("hidden", on);
   $projCalToday.classList.toggle("hidden", on);
-  $projCalCollect.textContent = on ? "달력으로" : "모아보기";
-  $projCalCollect.title = on ? "달력으로 돌아갑니다" : "회차나 메모가 있는 날짜만 모아 봅니다";
+  $projCalCollect.textContent = on ? t("달력으로") : t("모아보기");
+  $projCalCollect.title = on ? t("달력으로 돌아갑니다") : t("회차나 메모가 있는 날짜만 모아 봅니다");
   $projCalCollect.classList.toggle("active", on);
 }
 
@@ -1022,7 +1095,7 @@ async function toggleCollect() {
 async function loadCollectDays(path) {
   const request = ++projState.collectRequest;
   if (!projState.collectDays || projState.collectDays.path !== path) {
-    $projCollect.innerHTML = '<p class="muted">불러오는 중입니다…</p>';
+    $projCollect.innerHTML = `<p class="muted">${t("불러오는 중입니다…")}</p>`;
   }
   try {
     const res = await invoke("get_snapshot_days", { projectPath: path });
@@ -1035,7 +1108,7 @@ async function loadCollectDays(path) {
     $projCollect.innerHTML = "";
     const p = document.createElement("p");
     p.className = "muted";
-    p.textContent = `날짜 목록을 불러오지 못했습니다: ${e}`;
+    p.textContent = t("날짜 목록을 불러오지 못했습니다: {e}", { e });
     $projCollect.appendChild(p);
   }
 }
@@ -1050,12 +1123,14 @@ function renderCollect() {
   const totalSnaps = days.reduce((n, d) => n + (d.snapshot_count || 0), 0);
   const snapDays = days.filter((d) => d.snapshot_count > 0).length;
   const memoDays = days.filter((d) => d.memo).length;
-  head.textContent = `회차가 있는 날 ${snapDays}일 · 회차 ${totalSnaps}개` + (memoDays ? ` · 메모 ${memoDays}일` : "");
+  head.textContent = memoDays
+    ? t("회차가 있는 날 {snapDays}일 · 회차 {totalSnaps}개 · 메모 {memoDays}일", { snapDays, totalSnaps, memoDays })
+    : t("회차가 있는 날 {snapDays}일 · 회차 {totalSnaps}개", { snapDays, totalSnaps });
   $projCollect.appendChild(head);
   if (days.length === 0) {
     const p = document.createElement("p");
     p.className = "muted";
-    p.textContent = "아직 회차나 메모가 있는 날짜가 없습니다.";
+    p.textContent = t("아직 회차나 메모가 있는 날짜가 없습니다.");
     $projCollect.appendChild(p);
     return;
   }
@@ -1093,12 +1168,13 @@ function buildCollectDay(d, today) {
   num.textContent = String(day);
   const sub = document.createElement("span");
   sub.className = "collect-day-sub";
-  sub.textContent = `${m}월 · ${weekday}`;
+  sub.textContent = IS_EN ? `${MONTHS_EN[m - 1].slice(0, 3)} · ${weekday}` : `${m}월 · ${weekday}`;
   top.append(num, sub);
   cell.appendChild(top);
   if (d.memo) {
     const memo = document.createElement("span");
     memo.className = "cal-day-memo";
+    skipI18n(memo);
     memo.textContent = d.memo.split(/\r?\n/)[0];
     cell.title = d.memo;
     cell.appendChild(memo);
@@ -1108,7 +1184,7 @@ function buildCollectDay(d, today) {
     badge.className = `cal-day-badge lvl-${activityLevel(d.snapshot_count)} project-colored`;
     badge.style.background = colorOf(state.selectedPath);
     badge.textContent = String(d.snapshot_count);
-    badge.title = `${d.snapshot_count}개 스냅샷`;
+    badge.title = tn("{n}개 스냅샷", { n: d.snapshot_count });
     cell.appendChild(badge);
   }
   cell.addEventListener("click", () => openCollectDay(d.date));
@@ -1129,7 +1205,7 @@ async function openCollectDay(date) {
   projState.calMonth = month;
   renderCollect();
   $projDayTitle.textContent = date;
-  $projDayBody.innerHTML = '<p class="muted">불러오는 중입니다…</p>';
+  $projDayBody.innerHTML = `<p class="muted">${t("불러오는 중입니다…")}</p>`;
   if (state.selectedPath) await loadProjectDetail(state.selectedPath);
 }
 
@@ -1150,10 +1226,10 @@ function belongsToMonth(dateStr, year, month) {
 }
 
 function formatDDay(n) {
-  if (n === null || n === undefined) return "미설정";
+  if (n === null || n === undefined) return t("미설정");
   if (n === 0) return "D-Day";
   if (n > 0) return `D-${n}`;
-  return `D+${-n} 지남`;
+  return t("D+{v} 지남", { v: -n });
 }
 
 function ddayClass(n) {
@@ -1180,13 +1256,13 @@ function renderProjectHeader(dates) {
   const m = d.maintenance;
   // 2026-12-04: 개발 종료일이 지나면 D+ 대신 지금 단계를 보여 준다.
   if (m && m.end && today > m.end) {
-    $projDday.textContent = "유지보수 마감";
+    $projDday.textContent = t("유지보수 마감");
     $projDday.className = "dday-badge dday-done";
   } else if (m && maintStart && today >= maintStart) {
-    $projDday.textContent = "유지보수 중";
+    $projDday.textContent = t("유지보수 중");
     $projDday.className = "dday-badge dday-maint";
   } else if (d.end_date && today && today > d.end_date) {
-    $projDday.textContent = "개발 완료";
+    $projDday.textContent = t("개발 완료");
     $projDday.className = "dday-badge dday-done";
   } else {
     $projDday.textContent = formatDDay(dday);
@@ -1206,7 +1282,7 @@ function renderProjectHeader(dates) {
   $projRange.innerHTML = "";
   for (const line of lines) $projRange.append(scopeElement("span", "proj-range-line", line));
   if (handovers.length > shown.length) {
-    const more = scopeElement("span", "proj-range-line", `인수인계 외 ${handovers.length - shown.length}건 (일정 설정에서 모두 볼 수 있습니다)`);
+    const more = scopeElement("span", "proj-range-line", t("인수인계 외 {v}건 (일정 설정에서 모두 볼 수 있습니다)", { v: handovers.length - shown.length }));
     more.title = handovers.map(handoverText).join("\n");
     $projRange.append(more);
   }
@@ -1275,13 +1351,14 @@ function renderProjectCalendar(cal) {
           const badge = document.createElement("span");
           badge.className = `cal-day-badge lvl-${lvl} project-colored`;
           badge.textContent = String(info.snapshot_count);
-          badge.title = `${info.snapshot_count}개 스냅샷`;
+          badge.title = tn("{n}개 스냅샷", { n: info.snapshot_count });
           badge.style.background = colorOf(state.selectedPath);
           cell.appendChild(badge);
         }
         if (info.memo) {
           const memo = document.createElement("span");
           memo.className = "cal-day-memo";
+          skipI18n(memo);
           memo.textContent = info.memo.split(/\r?\n/)[0];
           cell.title = info.memo;
           cell.appendChild(memo);
@@ -1324,7 +1401,7 @@ function selectProjDate(date) {
 function renderDaySelected(date) {
   if (!date) {
     $projDayTitle.textContent = "—";
-    $projDayBody.innerHTML = '<p class="muted">날짜를 선택하세요.</p>';
+    $projDayBody.innerHTML = `<p class="muted">${t("날짜를 선택하세요.")}</p>`;
     return;
   }
   $projDayTitle.textContent = date;
@@ -1341,7 +1418,7 @@ function renderDaySelected(date) {
   if (snapshots.length === 0 && events.length === 0) {
     const p = document.createElement("p");
     p.className = "muted";
-    p.textContent = "이 날짜에 회차와 일정이 없습니다.";
+    p.textContent = t("이 날짜에 회차와 일정이 없습니다.");
     frag.appendChild(p);
     $projDayBody.innerHTML = "";
     $projDayBody.appendChild(frag);
@@ -1351,7 +1428,7 @@ function renderDaySelected(date) {
   if (events.length > 0) {
     const h = document.createElement("div");
     h.className = "day-section-title";
-    h.textContent = `일정 (${events.length})`;
+    h.textContent = t("일정 ({n})", { n: events.length });
     frag.appendChild(h);
 
     const list = document.createElement("div");
@@ -1367,7 +1444,7 @@ function renderDaySelected(date) {
     det.className = "day-snap-details";
     det.open = true;
     const sum = document.createElement("summary");
-    sum.textContent = `스냅샷 (${snapshots.length})`;
+    sum.textContent = t("스냅샷 ({n})", { n: snapshots.length });
     det.appendChild(sum);
 
     const list = document.createElement("div");
@@ -1377,13 +1454,13 @@ function renderDaySelected(date) {
       row.className = "day-snap-row";
       const time = extractTime(s.time);
       const changes = formatChangesInline(s);
-      row.title = "눌러서 바뀐 파일 보기";
+      row.title = t("눌러서 바뀐 파일 보기");
       row.addEventListener("click", () => openHistory(s.id));
       row.innerHTML = `
         <span class="day-snap-time">${escapeHtml(time)}</span>
-        <span class="day-snap-note">${s.note ? escapeHtml(s.note) : '<span class="muted">—</span>'}</span>
+        <span class="day-snap-note" data-i18n-skip>${s.note ? escapeHtml(noteText(s.note)) : '<span class="muted">—</span>'}</span>
         <span class="day-snap-changes">${changes}</span>
-        <span class="day-snap-files">${s.file_count || 0}개 파일</span>
+        <span class="day-snap-files">${tn("{n}개 파일", { n: s.file_count || 0 })}</span>
       `;
       list.appendChild(row);
     }
@@ -1403,19 +1480,20 @@ function buildDayMemo(date, text) {
   head.className = "day-memo-head";
   const title = document.createElement("span");
   title.className = "day-section-title";
-  title.textContent = "메모";
+  title.textContent = t("메모");
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "ghost-sm";
-  btn.textContent = text ? "고치기" : "메모 쓰기";
+  btn.textContent = text ? t("고치기") : t("메모 쓰기");
   btn.addEventListener("click", () => openNoteModal({ kind: "day", date, text }));
   head.append(title, btn);
   box.appendChild(head);
   if (text) {
     const body = document.createElement("div");
     body.className = "day-memo-text";
+    skipI18n(body);
     body.textContent = text;
-    body.title = "눌러서 고치기";
+    body.title = t("눌러서 고치기");
     body.addEventListener("click", () => openNoteModal({ kind: "day", date, text }));
     box.appendChild(body);
   }
@@ -1425,7 +1503,7 @@ function buildDayMemo(date, text) {
 function renderMonthEvents(events) {
   $projMonthEvents.innerHTML = "";
   if (!Array.isArray(events) || events.length === 0) {
-    $projMonthEvents.innerHTML = '<p class="muted">이번 달 등록된 일정이 없습니다.</p>';
+    $projMonthEvents.innerHTML = `<p class="muted">${t("이번 달 등록된 일정이 없습니다.")}</p>`;
     return;
   }
   // due_date 오름차순 (null 은 뒤로)
@@ -1453,7 +1531,7 @@ function buildEventRow(ev, withDate) {
     if (ev.due_date) {
       date.textContent = ev.due_date;
     } else {
-      date.textContent = "미정";
+      date.textContent = t("미정");
       date.classList.add("ev-date-pending");
     }
   }
@@ -1461,11 +1539,12 @@ function buildEventRow(ev, withDate) {
   const dday = document.createElement("span");
   const n = ev.d_day;
   dday.className = `ev-dday ${ddayClass(n)}`;
-  dday.textContent = ev.due_date ? formatDDay(n) : "미정";
+  dday.textContent = ev.due_date ? formatDDay(n) : t("미정");
 
   const title = document.createElement("span");
   title.className = "ev-title";
-  title.textContent = ev.title || "(제목 없음)";
+  if (ev.title) skipI18n(title);
+  title.textContent = ev.title || t("(제목 없음)");
   if (ev.description) title.title = ev.description;
 
   const status = document.createElement("span");
@@ -1486,7 +1565,7 @@ async function openEventModal(eventOrNull) {
   eventModalState.open = true;
   if (eventOrNull && eventOrNull.id != null) {
     eventModalState.editingId = eventOrNull.id;
-    $eventModalTitle.textContent = "일정 수정";
+    $eventModalTitle.textContent = t("일정 수정");
     $eventTitle.value = eventOrNull.title || "";
     $eventDue.value = eventOrNull.due_date || "";
     $eventDueNone.checked = !eventOrNull.due_date;
@@ -1500,7 +1579,7 @@ async function openEventModal(eventOrNull) {
     $btnEventDelete.classList.remove("hidden");
   } else {
     eventModalState.editingId = null;
-    $eventModalTitle.textContent = "일정 추가";
+    $eventModalTitle.textContent = t("일정 추가");
     $eventTitle.value = "";
     const today = await ensureToday();
     $eventDue.value = today || "";
@@ -1555,7 +1634,7 @@ async function saveEventModalOnce() {
   if (!state.selectedPath) return;
   const title = $eventTitle.value.trim();
   if (!title) {
-    toast("제목을 입력하세요.", true);
+    toast(t("제목을 입력하세요."), true);
     $eventTitle.focus();
     return;
   }
@@ -1579,7 +1658,7 @@ async function saveEventModalOnce() {
         eventId: eventModalState.editingId,
         patch,
       });
-      toast("일정 수정됨");
+      toast(t("일정 수정됨"));
     } else {
       await invoke("add_event", {
         projectPath: state.selectedPath,
@@ -1587,28 +1666,28 @@ async function saveEventModalOnce() {
         dueDate: due,
         description: desc,
       });
-      toast("일정 추가됨");
+      toast(t("일정 추가됨"));
     }
     closeEventModal();
     await loadProjectDetail(state.selectedPath);
   } catch (e) {
-    toast(`일정 저장 실패: ${e}`, true);
+    toast(t("일정 저장 실패: {e}", { e }), true);
   }
 }
 
 async function deleteEventModal() {
   if (!state.selectedPath || eventModalState.editingId == null) return;
-  if (!confirm("이 일정을 삭제합니다. 계속할까요?")) return;
+  if (!confirm(t("이 일정을 삭제합니다. 계속할까요?"))) return;
   try {
     await invoke("delete_event", {
       projectPath: state.selectedPath,
       eventId: eventModalState.editingId,
     });
-    toast("일정 삭제됨");
+    toast(t("일정 삭제됨"));
     closeEventModal();
     await loadProjectDetail(state.selectedPath);
   } catch (e) {
-    toast(`일정 삭제 실패: ${e}`, true);
+    toast(t("일정 삭제 실패: {e}", { e }), true);
   }
 }
 
@@ -1650,14 +1729,14 @@ async function saveDatesModal() {
   const start = form.start_date;
   const end = form.end_date;
   if (start && end && start > end) {
-    toast("시작일이 종료일보다 늦습니다.", true);
+    toast(t("시작일이 종료일보다 늦습니다."), true);
     return;
   }
   const m = form.maintenance;
   if (m) {
     const mStart = maintStartOf({ ...form, maintenance: m });
     if (m.end && mStart && mStart > m.end) {
-      toast("유지보수 마감일이 시작일보다 빠릅니다.", true);
+      toast(t("유지보수 마감일이 시작일보다 빠릅니다."), true);
       return;
     }
   }
@@ -1669,11 +1748,11 @@ async function saveDatesModal() {
       maintenance: m,
       handovers: form.handovers,
     });
-    toast("일정 설정됨");
+    toast(t("일정 설정됨"));
     closeDatesModal();
     await loadProjectDetail(state.selectedPath);
   } catch (e) {
-    toast(`일정 설정 실패: ${e}`, true);
+    toast(t("일정 설정 실패: {e}", { e }), true);
   }
 }
 
@@ -1745,9 +1824,9 @@ const $historyDetail = document.getElementById("history-detail");
 const HISTORY_GROUP_ROWS = 300; // 한 폴더에서 처음에 보여줄 줄 수
 const HISTORY_OPEN_LIMIT = 400; // 바뀐 항목이 이보다 많으면 폴더를 접어서 보여준다
 const CHANGE_KINDS = {
-  created: { label: "추가", mark: "+" },
-  modified: { label: "수정", mark: "~" },
-  deleted: { label: "삭제", mark: "-" },
+  created: { label: tc("추가", "change"), mark: "+" },
+  modified: { label: tc("수정", "change"), mark: "~" },
+  deleted: { label: tc("삭제", "change"), mark: "-" },
 };
 const ICONS = {
   chevron: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -1803,8 +1882,8 @@ function dayLabel(timestamp) {
   const yesterday = new Date(`${today}T00:00:00`);
   yesterday.setDate(yesterday.getDate() - 1);
   const y = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())}`;
-  if (day === today) return "오늘";
-  if (day === y) return "어제";
+  if (day === today) return t("오늘");
+  if (day === y) return t("어제");
   return day;
 }
 
@@ -1817,7 +1896,7 @@ async function refreshSnapshots() {
       path: projectPath, snaps: [], selected: null, base: null, found: null,
       filter: "all", search: "", collapsed: new Map(), more: new Set(), onlyMarked: false,
     });
-    $historySnaps.innerHTML = '<p class="muted history-empty">회차 목록을 불러오는 중입니다…</p>';
+    $historySnaps.innerHTML = `<p class="muted history-empty">${t("회차 목록을 불러오는 중입니다…")}</p>`;
     $historyDetail.innerHTML = "";
     $tabHistoryCount.textContent = "";
   }
@@ -1845,31 +1924,31 @@ async function refreshSnapshots() {
     }
   } catch (e) {
     if (request === historyState.listRequest) {
-      $historySnaps.replaceChildren(scopeElement("p", "scope-missing history-empty", `회차 목록을 불러오지 못했습니다: ${e}`));
+      $historySnaps.replaceChildren(scopeElement("p", "scope-missing history-empty", t("회차 목록을 불러오지 못했습니다: {e}", { e })));
     }
   }
 }
 
 function renderHistoryEmpty() {
   $historyDetail.innerHTML =
-    '<div class="history-placeholder">아직 회차가 없습니다. 파일을 저장하면 자동으로 회차가 쌓입니다.</div>';
+    `<div class="history-placeholder">${t("아직 회차가 없습니다. 파일을 저장하면 자동으로 회차가 쌓입니다.")}</div>`;
 }
 
 function snapChips(s) {
   const chips = [];
-  if (s.is_base) chips.push(["base", "기준"]);
+  if (s.is_base) chips.push(["base", t("기준")]);
   if (s.created) chips.push(["created", `+${s.created}`]);
   if (s.modified) chips.push(["modified", `~${s.modified}`]);
   if (s.deleted) chips.push(["deleted", `-${s.deleted}`]);
-  if (s.folders) chips.push(["folder", `폴더 ${s.folders}`]);
-  if (chips.length === 0) chips.push(["none", "변경 없음"]);
+  if (s.folders) chips.push(["folder", t("폴더 {folders}", { folders: s.folders })]);
+  if (chips.length === 0) chips.push(["none", t("변경 없음")]);
   return chips;
 }
 
 function renderSnapList() {
   const { snaps, selected } = historyState;
   if (snaps.length === 0) {
-    $historySnaps.innerHTML = '<p class="muted history-empty">회차가 없습니다.</p>';
+    $historySnaps.innerHTML = `<p class="muted history-empty">${t("회차가 없습니다.")}</p>`;
     return;
   }
   const parts = [];
@@ -1893,14 +1972,14 @@ function renderSnapList() {
     if (s.damaged) {
       card.disabled = true;
       card.title = s.damaged;
-      card.append(scopeElement("div", "snap-card-note", "손상된 회차 · 다른 회차는 사용할 수 있습니다"));
+      card.append(scopeElement("div", "snap-card-note", t("손상된 회차 · 다른 회차는 사용할 수 있습니다")));
     } else {
-      card.append(scopeElement("div", "snap-card-note", s.note));
+      card.append(skipI18n(scopeElement("div", "snap-card-note", noteText(s.note))));
       const memo = annot.path === historyState.path ? annot.snapshots[s.id] : null;
       if (memo) {
         const line = scopeElement("div", "snap-card-memo", "");
         line.innerHTML = ANNOT_ICONS.note;
-        line.append(scopeElement("span", "", memo.text));
+        line.append(skipI18n(scopeElement("span", "", memo.text)));
         line.title = memo.text;
         card.append(line);
         card.classList.add("has-memo");
@@ -1925,7 +2004,7 @@ async function loadComparison() {
   const { selected, base, path } = historyState;
   if (selected === null || !path) return;
   const request = ++historyState.compareRequest;
-  $historyDetail.innerHTML = '<div class="history-placeholder">비교표를 만드는 중입니다…</div>';
+  $historyDetail.innerHTML = `<div class="history-placeholder">${t("비교표를 만드는 중입니다…")}</div>`;
   try {
     const found = await invoke("compare_snapshots", { projectPath: path, snapshotId: selected, baseId: base });
     if (request !== historyState.compareRequest) return;
@@ -1933,7 +2012,7 @@ async function loadComparison() {
     renderHistoryDetail();
   } catch (e) {
     if (request !== historyState.compareRequest) return;
-    $historyDetail.replaceChildren(scopeElement("div", "history-placeholder scope-missing", `비교하지 못했습니다: ${e}`));
+    $historyDetail.replaceChildren(scopeElement("div", "history-placeholder scope-missing", t("비교하지 못했습니다: {e}", { e })));
   }
 }
 
@@ -1965,15 +2044,16 @@ function renderHistoryDetail() {
   const title = scopeElement("div", "history-title", "");
   title.append(scopeElement("span", "history-id", `#${found.snapshot_id}`));
   if (snap) title.append(scopeElement("span", "history-when", snap.timestamp));
-  if (snap && snap.note) title.append(scopeElement("span", "history-note", snap.note));
+  if (snap && snap.note) title.append(skipI18n(scopeElement("span", "history-note", noteText(snap.note))));
   const memo = annot.path === historyState.path ? annot.snapshots[found.snapshot_id] : null;
-  const memoButton = actionButton(memo ? memo.text : "회차 메모 달기", `history-memo${memo ? " has-memo" : ""}`, () => openNoteModal({ kind: "snapshot", id: found.snapshot_id }), memo ? "회차 메모 고치기" : "이 회차를 찾기 쉽게 메모를 남깁니다");
+  const memoButton = actionButton(memo ? memo.text : t("회차 메모 달기"), `history-memo${memo ? " has-memo" : ""}`, () => openNoteModal({ kind: "snapshot", id: found.snapshot_id }), memo ? t("회차 메모 고치기") : t("이 회차를 찾기 쉽게 메모를 남깁니다"));
+  if (memo) skipI18n(memoButton);
   const compare = scopeElement("div", "history-compare", "");
   if (found.base_id === null) {
-    compare.append(scopeElement("span", "muted", "가장 오래된 회차라 모든 파일을 추가로 표시합니다"));
+    compare.append(scopeElement("span", "muted", t("가장 오래된 회차라 모든 파일을 추가로 표시합니다")));
   } else {
     const select = document.createElement("select");
-    select.setAttribute("aria-label", "비교할 회차");
+    select.setAttribute("aria-label", t("비교할 회차"));
     for (const s of historyState.snaps) {
       if (s.damaged || s.id >= found.snapshot_id) continue;
       const option = new Option(`#${s.id} · ${s.timestamp.slice(5, 16)}`, s.id);
@@ -1985,14 +2065,14 @@ function renderHistoryDetail() {
       historyState.found = null;
       loadComparison();
     });
-    compare.append(scopeElement("span", "muted", "비교 기준"), select);
+    compare.append(scopeElement("span", "muted", t("비교 기준")), select);
   }
   const actions = scopeElement("div", "history-actions", "");
   const id = found.snapshot_id;
   actions.append(
-    actionButton("이 회차로 롤백", "ghost-sm", () => openRollbackModal(id), "현재 폴더를 이 회차 상태로 되돌립니다. 실행 전에 확인합니다."),
-    actionButton("빈 폴더에 조립", "ghost-sm", () => openAssemble({ project: state.selectedPath }, $projName.textContent, id), "현재 폴더는 그대로 두고 다른 빈 폴더에 이 회차를 만듭니다."),
-    actionButton("회차 삭제", "ghost-sm", () => openStorage(id))
+    actionButton(t("이 회차로 롤백"), "ghost-sm", () => openRollbackModal(id), t("현재 폴더를 이 회차 상태로 되돌립니다. 실행 전에 확인합니다.")),
+    actionButton(t("빈 폴더에 조립"), "ghost-sm", () => openAssemble({ project: state.selectedPath }, $projName.textContent, id), t("현재 폴더는 그대로 두고 다른 빈 폴더에 이 회차를 만듭니다.")),
+    actionButton(t("회차 삭제"), "ghost-sm", () => openStorage(id))
   );
   head.append(title, compare, actions);
   parts.push(head);
@@ -2008,15 +2088,15 @@ function renderHistoryDetail() {
   const folders = found.changes.length - files.length;
   const tiles = scopeElement("div", "stat-tiles", "");
   tiles.append(
-    statTile("created", "추가", created.length.toLocaleString(), formatBytes(sum(created, "after_size"))),
-    statTile("modified", "수정", modified.length.toLocaleString(), `${formatBytes(sum(modified, "before_size"))} → ${formatBytes(sum(modified, "after_size"))}`),
-    statTile("deleted", "삭제", deleted.length.toLocaleString(), formatBytes(sum(deleted, "before_size"))),
-    statTile("stored", "새로 저장한 내용", formatBytes(found.new_bytes), folders > 0 ? `폴더 변경 ${folders}개` : "같은 내용은 한 번만 저장")
+    statTile("created", tc("추가", "change"), created.length.toLocaleString(), formatBytes(sum(created, "after_size"))),
+    statTile("modified", tc("수정", "change"), modified.length.toLocaleString(), `${formatBytes(sum(modified, "before_size"))} → ${formatBytes(sum(modified, "after_size"))}`),
+    statTile("deleted", tc("삭제", "change"), deleted.length.toLocaleString(), formatBytes(sum(deleted, "before_size"))),
+    statTile("stored", t("새로 저장한 내용"), formatBytes(found.new_bytes), folders > 0 ? t("폴더 변경 {folders}개", { folders }) : t("같은 내용은 한 번만 저장"))
   );
   parts.push(tiles);
 
   if (found.changes.length === 0) {
-    parts.push(scopeElement("div", "history-placeholder", "비교한 회차와 달라진 파일이 없습니다."));
+    parts.push(scopeElement("div", "history-placeholder", t("비교한 회차와 달라진 파일이 없습니다.")));
     $historyDetail.replaceChildren(...parts);
     return;
   }
@@ -2027,7 +2107,7 @@ function renderHistoryDetail() {
   }
   const toolbar = scopeElement("div", "history-toolbar", "");
   const filters = scopeElement("div", "history-filters", "");
-  for (const [key, label] of [["all", "전체"], ["created", "추가"], ["modified", "수정"], ["deleted", "삭제"]]) {
+  for (const [key, label] of [["all", t("전체")], ["created", tc("추가", "change")], ["modified", tc("수정", "change")], ["deleted", tc("삭제", "change")]]) {
     const count = key === "all" ? found.changes.length : found.changes.filter((c) => c.kind === key).length;
     if (count === 0 && key !== "all") continue;
     const button = actionButton(`${label} ${count.toLocaleString()}`, `filter-pill${historyState.filter === key ? " active" : ""}${key === "all" ? "" : ` pill-${key}`}`, () => {
@@ -2039,16 +2119,16 @@ function renderHistoryDetail() {
   const markedCount = found.changes.filter((c) => isMarked(c.path, c.is_folder)).length;
   if (markedCount === 0) historyState.onlyMarked = false;
   if (markedCount > 0) {
-    const pill = actionButton(`중요 ${markedCount.toLocaleString()}`, `filter-pill pill-marked${historyState.onlyMarked ? " active" : ""}`, () => {
+    const pill = actionButton(t("중요 {markedCount}", { markedCount: markedCount.toLocaleString() }), `filter-pill pill-marked${historyState.onlyMarked ? " active" : ""}`, () => {
       historyState.onlyMarked = !historyState.onlyMarked;
       renderHistoryDetail();
-    }, "중요 표시된 항목만 봅니다");
+    }, t("중요 표시된 항목만 봅니다"));
     filters.append(pill);
   }
   const search = document.createElement("input");
   search.type = "search";
   search.className = "history-search";
-  search.placeholder = "파일 이름 검색";
+  search.placeholder = t("파일 이름 검색");
   search.value = historyState.search;
   search.addEventListener("input", () => {
     historyState.search = search.value;
@@ -2090,7 +2170,7 @@ function renderChangeGroups() {
       (!historyState.onlyMarked || isMarked(c.path, c.is_folder))
   );
   if (visible.length === 0) {
-    $groups.replaceChildren(scopeElement("div", "history-placeholder", "조건에 맞는 파일이 없습니다."));
+    $groups.replaceChildren(scopeElement("div", "history-placeholder", t("조건에 맞는 파일이 없습니다.")));
     return;
   }
   const byFolder = new Map();
@@ -2111,7 +2191,7 @@ function renderChangeGroups() {
     header.className = "change-group-head";
     header.setAttribute("aria-expanded", String(!collapsed));
     header.innerHTML = `<span class="icon chevron">${ICONS.chevron}</span><span class="icon folder">${ICONS.folder}</span>`;
-    header.append(scopeElement("span", "change-group-path", folder || "(최상위 폴더)"));
+    header.append(folder ? skipI18n(scopeElement("span", "change-group-path", folder)) : scopeElement("span", "change-group-path", t("(최상위 폴더)")));
     if (folder) {
       header.append(...annotationBadges(folder, true));
       const suggestion = suggestionFor(folder, true);
@@ -2133,7 +2213,7 @@ function renderChangeGroups() {
       const limit = historyState.more.has(folder) ? changes.length : HISTORY_GROUP_ROWS;
       for (const change of changes.slice(0, limit)) group.append(buildChangeItem(change, maxSize));
       if (changes.length > limit) {
-        const more = actionButton(`나머지 ${(changes.length - limit).toLocaleString()}개 더 보기`, "change-more", () => {
+        const more = actionButton(t("나머지 {v}개 더 보기", { v: (changes.length - limit).toLocaleString() }), "change-more", () => {
           historyState.more.add(folder);
           renderChangeGroups();
         });
@@ -2162,7 +2242,7 @@ function canCompare(path) {
 
 function openDiffIfComparable(snapshotId, path, baseId) {
   if (!canCompare(path)) {
-    toast("이 파일은 문서·이미지 같은 형식이라 내용 비교를 할 수 없습니다. 롤백은 됩니다.");
+    toast(t("이 파일은 문서·이미지 같은 형식이라 내용 비교를 할 수 없습니다. 롤백은 됩니다."));
     return;
   }
   openDiff(snapshotId, path, baseId);
@@ -2175,7 +2255,7 @@ function buildChangeItem(change, maxSize) {
   const name = change.path.slice(change.path.lastIndexOf("/") + 1);
   const icon = scopeElement("span", `icon ${change.is_folder ? "folder" : "file"}`, "");
   icon.innerHTML = change.is_folder ? ICONS.folder : ICONS.file;
-  const label = scopeElement("span", "change-name", name);
+  const label = skipI18n(scopeElement("span", "change-name", name));
   label.title = change.path;
   const nameCell = scopeElement("span", "change-name-cell", "");
   nameCell.append(label, ...annotationBadges(change.path, change.is_folder));
@@ -2187,11 +2267,11 @@ function buildChangeItem(change, maxSize) {
     scopeElement("span", "change-mark", kind.mark),
     icon,
     nameCell,
-    scopeElement("span", "change-kind", change.is_folder ? `폴더 ${kind.label}` : kind.label)
+    scopeElement("span", "change-kind", change.is_folder ? t("폴더 {label}", { label: kind.label }) : kind.label)
   );
   const comparable = change.is_folder || canCompare(change.path);
-  const compare = scopeElement("span", "change-compare", comparable ? "" : "비교 불가");
-  if (!comparable) compare.title = "문서·이미지 같은 형식이라 줄 단위 비교를 할 수 없습니다. 롤백은 됩니다.";
+  const compare = scopeElement("span", "change-compare", comparable ? "" : t("비교 불가"));
+  if (!comparable) compare.title = t("문서·이미지 같은 형식이라 줄 단위 비교를 할 수 없습니다. 롤백은 됩니다.");
   row.append(compare);
   row.addEventListener("contextmenu", (e) => openChangeMenu(e, change));
   if (change.is_folder) {
@@ -2212,16 +2292,16 @@ function buildChangeItem(change, maxSize) {
   row.append(sizes, sizeBar(change.after_size ?? change.before_size ?? 0, maxSize));
 
   const actions = scopeElement("span", "row-actions", "");
-  const view = actionButton("내용 보기", "row-action", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
+  const view = actionButton(t("내용 보기"), "row-action", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
   if (!comparable) {
     view.disabled = true;
-    view.title = "내용 비교를 할 수 없는 형식입니다";
+    view.title = t("내용 비교를 할 수 없는 형식입니다");
   }
   actions.append(view);
   if (found.base_id !== null) {
-    actions.append(actionButton("변경 전으로", "row-action", () => openRollbackModal(found.base_id, change.path), `이 파일만 #${found.base_id} 상태로 되돌립니다. 실행 전에 확인합니다.`));
+    actions.append(actionButton(t("변경 전으로"), "row-action", () => openRollbackModal(found.base_id, change.path), t("이 파일만 #{base_id} 상태로 되돌립니다. 실행 전에 확인합니다.", { base_id: found.base_id })));
   }
-  actions.append(actionButton("이 회차로", "row-action", () => openRollbackModal(found.snapshot_id, change.path), `이 파일만 #${found.snapshot_id} 상태로 되돌립니다. 실행 전에 확인합니다.`));
+  actions.append(actionButton(t("이 회차로"), "row-action", () => openRollbackModal(found.snapshot_id, change.path), t("이 파일만 #{snapshot_id} 상태로 되돌립니다. 실행 전에 확인합니다.", { snapshot_id: found.snapshot_id })));
   row.append(actions);
   row.addEventListener("dblclick", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
   return row;
@@ -2236,39 +2316,39 @@ async function addProject() {
     if (!picked) return;
     const pathAtStart = state.selectedPath;
     const viewAtStart = state.view;
-    $btn.textContent = "저장 중…";
+    $btn.textContent = t("저장 중…");
     const info = await invoke("register_project", { path: picked });
-    toast(`등록됨: ${info.name}`);
+    toast(t("등록됨: {name}", { name: info.name }));
     await refreshProjects();
     // 기다리는 동안 다른 화면으로 옮겼거나 창을 열었으면 화면을 바꾸지 않는다.
     const moved = state.selectedPath !== pathAtStart || state.view !== viewAtStart;
     const modalOpen = document.querySelector(".diff-modal:not(.hidden):not(#task-popup)");
     if (!moved && !modalOpen) await showProject(info.path);
   } catch (e) {
-    toast(`등록 실패: ${e}`, true);
+    toast(t("등록 실패: {e}", { e }), true);
   } finally {
     $btn.disabled = false;
-    $btn.textContent = "+ 추가";
+    $btn.textContent = t("+ 추가");
   }
 }
 
 async function manualSnap() {
   if (!state.selectedPath) return;
   try {
-    const note = prompt("스냅샷 설명 (비워두면 '수동 스냅샷'):", "");
+    const note = prompt(t("스냅샷 설명 (비워두면 '수동 스냅샷'):"), "");
     if (note === null) return;
     const result = await invoke("create_manual_snapshot", {
       projectPath: state.selectedPath,
       note: note || "",
     });
     if (result === null) {
-      toast("변경 없음 — 스냅샷 생략");
+      toast(t("변경 없음 — 스냅샷 생략"));
     } else {
-      toast(`스냅샷 #${result} 저장됨`);
+      toast(t("스냅샷 #{result} 저장됨", { result }));
     }
     await refreshProjects();
   } catch (e) {
-    toast(`스냅샷 실패: ${e}`, true);
+    toast(t("스냅샷 실패: {e}", { e }), true);
   }
 }
 
@@ -2284,7 +2364,7 @@ async function openAbout() {
   $aboutModal.classList.remove("hidden");
   $aboutModal.setAttribute("aria-hidden", "false");
   try {
-    document.getElementById("about-version").textContent = `버전 ${await invoke("get_app_version")}`;
+    document.getElementById("about-version").textContent = t("버전 {v}", { v: await invoke("get_app_version") });
   } catch (_) {}
 }
 
@@ -2311,19 +2391,21 @@ function renderUnregister() {
   const { info, error, busy, name } = unregisterState;
   const deleting = unregisterMode() === "delete";
   const hint = document.getElementById("unregister-delete-hint");
-  if (error) hint.textContent = `지울 수 없습니다: ${displayText(error)}`;
-  else if (!info) hint.textContent = "백업 데이터 용량을 확인하는 중입니다…";
-  else hint.textContent = `보관소의 이 프로젝트 백업 데이터(회차 ${info.snapshots.toLocaleString()}개 · ${formatBytes(info.bytes)})와 원본 폴더의 연결 파일을 지워 용량을 확보합니다.`;
+  if (error) hint.textContent = t("지울 수 없습니다: {error}", { error: displayText(error) });
+  else if (!info) hint.textContent = t("백업 데이터 용량을 확인하는 중입니다…");
+  else hint.textContent = t("보관소의 이 프로젝트 백업 데이터(회차 {snapshots}개 · {size})와 원본 폴더의 연결 파일을 지워 용량을 확보합니다.", { snapshots: info.snapshots.toLocaleString(), size: formatBytes(info.bytes) });
   document.getElementById("unregister-danger").classList.toggle("hidden", !deleting || !info);
   const marks = document.getElementById("unregister-marks");
   const marked = info ? info.marks : [];
   marks.classList.toggle("hidden", marked.length === 0);
   if (marked.length > 0) {
     const shown = marked.slice(0, 5).join(", ");
-    marks.textContent = `중요 표시한 항목 ${marked.length}개의 백업도 함께 지워집니다: ${shown}${marked.length > 5 ? " 외" : ""}`;
+    marks.textContent = marked.length > 5
+      ? tn("중요 표시한 항목 {n}개의 백업도 함께 지워집니다: {shown} 외", { n: marked.length, shown })
+      : tn("중요 표시한 항목 {n}개의 백업도 함께 지워집니다: {shown}", { n: marked.length, shown });
   }
   const confirmed = $unregisterConfirm.value.trim() === name;
-  $btnUnregisterRun.textContent = deleting ? (busy ? "지우는 중…" : "백업 데이터까지 삭제") : "등록 해제";
+  $btnUnregisterRun.textContent = deleting ? (busy ? t("지우는 중…") : t("백업 데이터까지 삭제")) : t("등록 해제");
   $btnUnregisterRun.disabled = busy || (deleting && (!info || !confirmed));
 }
 
@@ -2334,9 +2416,9 @@ async function unregister() {
   Object.assign(unregisterState, {
     open: true, path: state.selectedPath, name: info ? info.name : "", info: null, error: null, busy: false,
   });
-  document.getElementById("unregister-title").textContent = `등록 해제 — ${unregisterState.name}`;
+  document.getElementById("unregister-title").textContent = t("등록 해제 — {name}", { name: unregisterState.name });
   document.getElementById("unregister-path").textContent = displayPath(state.selectedPath);
-  document.getElementById("unregister-name").textContent = unregisterState.name;
+  skipI18n(document.getElementById("unregister-name")).textContent = unregisterState.name;
   document.querySelector('input[name="unregister-mode"][value="keep"]').checked = true;
   $unregisterConfirm.value = "";
   renderUnregister();
@@ -2373,9 +2455,9 @@ async function runUnregister() {
     unregisterState.busy = false;
     closeUnregister();
     if (out && out.warnings.length > 0) {
-      alert(`등록을 해제했지만 일부를 지우지 못했습니다.\n\n${out.warnings.map(displayText).join("\n")}`);
+      alert(t("등록을 해제했지만 일부를 지우지 못했습니다.\n\n{v}", { v: out.warnings.map(displayText).join("\n") }));
     } else {
-      toast(out ? `등록 해제 · 백업 데이터 ${formatBytes(out.freed_bytes)} 삭제` : "등록 해제 · 백업 데이터는 보관소에 남겨 두었습니다");
+      toast(out ? t("등록 해제 · 백업 데이터 {size} 삭제", { size: formatBytes(out.freed_bytes) }) : t("등록 해제 · 백업 데이터는 보관소에 남겨 두었습니다"));
     }
     if (state.selectedPath === path) {
       state.selectedPath = null;
@@ -2384,7 +2466,9 @@ async function runUnregister() {
   } catch (e) {
     unregisterState.busy = false;
     renderUnregister();
-    alert(`${deleting ? "삭제" : "등록 해제"} 실패\n\n${displayText(String(e))}${deleting ? "\n\n아무것도 지우지 않았고 등록도 그대로입니다." : ""}`);
+    alert(deleting
+      ? t("삭제 실패\n\n{e}\n\n아무것도 지우지 않았고 등록도 그대로입니다.", { e: displayText(String(e)) })
+      : t("등록 해제 실패\n\n{e}", { e: displayText(String(e)) }));
   }
   await refreshProjects();
   await loadCalendar();
@@ -2406,7 +2490,7 @@ const srcMoveState = { open: false, path: null, name: "", parent: null, plan: nu
 function renderSourceMove() {
   const { parent, plan, error, busy } = srcMoveState;
   const $parent = document.getElementById("srcmove-parent");
-  $parent.textContent = parent ? displayPath(parent) : "폴더를 고르세요";
+  $parent.textContent = parent ? displayPath(parent) : t("폴더를 고르세요");
   $parent.classList.toggle("muted", !parent);
   document.getElementById("srcmove-to").textContent = plan ? displayPath(plan.dest) : "";
   const $error = document.getElementById("srcmove-error");
@@ -2415,26 +2499,26 @@ function renderSourceMove() {
   let method = "";
   let lacking = false;
   if (plan && !plan.copy) {
-    method = "같은 드라이브라 폴더 이름만 바꿉니다. 바로 끝납니다.";
+    method = t("같은 드라이브라 폴더 이름만 바꿉니다. 바로 끝납니다.");
   } else if (plan) {
     lacking = plan.free_bytes != null && plan.free_bytes < plan.required_bytes;
-    method = `다른 드라이브라 파일 ${plan.files.toLocaleString()}개(${formatBytes(plan.bytes)})를 복사하고 하나씩 원본과 비교한 뒤, 옛 위치의 폴더를 지웁니다.`;
-    if (plan.free_bytes != null) method += ` 옮길 드라이브 여유 공간 ${formatBytes(plan.free_bytes)}.`;
-    if (lacking) method += " 여유 공간이 부족합니다.";
+    method = t("다른 드라이브라 파일 {files}개({size})를 복사하고 하나씩 원본과 비교한 뒤, 옛 위치의 폴더를 지웁니다.", { files: plan.files.toLocaleString(), size: formatBytes(plan.bytes) });
+    if (plan.free_bytes != null) method += t(" 옮길 드라이브 여유 공간 {size}.", { size: formatBytes(plan.free_bytes) });
+    if (lacking) method += t(" 여유 공간이 부족합니다.");
   } else if (parent && !error) {
-    method = "확인하는 중입니다…";
+    method = t("확인하는 중입니다…");
   }
   document.getElementById("srcmove-method").textContent = method;
   document.getElementById("btn-srcmove-pick").disabled = busy;
   $btnSrcMoveRun.disabled = busy || !plan || lacking;
-  $btnSrcMoveRun.textContent = busy ? "옮기는 중…" : "이관하기";
+  $btnSrcMoveRun.textContent = busy ? t("옮기는 중…") : t("이관하기");
 }
 
 function openSourceMove(project) {
   if (srcMoveState.open) return;
   srcMoveState.request += 1;
   Object.assign(srcMoveState, { open: true, path: project.path, name: project.name, parent: null, plan: null, error: null, busy: false });
-  document.getElementById("srcmove-title").textContent = `원본소스 이관 — ${project.name}`;
+  document.getElementById("srcmove-title").textContent = t("원본소스 이관 — {name}", { name: project.name });
   document.getElementById("srcmove-from").textContent = displayPath(project.path);
   renderSourceMove();
   $srcMoveModal.classList.remove("hidden");
@@ -2479,10 +2563,10 @@ async function runSourceMove() {
     srcMoveState.busy = false;
     closeSourceMove();
     const notes = [];
-    if (out.leftover) notes.push(`옛 위치의 폴더를 다 지우지 못했습니다. 다음에 켤 때 다시 지웁니다:\n${displayPath(out.leftover)}`);
+    if (out.leftover) notes.push(t("옛 위치의 폴더를 다 지우지 못했습니다. 다음에 켤 때 다시 지웁니다:\n{leftover}", { leftover: displayPath(out.leftover) }));
     notes.push(...out.warnings.map(displayText));
-    if (notes.length > 0) alert(`${name} 이관을 마쳤습니다.\n\n${notes.join("\n")}`);
-    else toast(`${name}: ${displayPath(out.path)} 로 옮겼습니다`);
+    if (notes.length > 0) alert(t("{name} 이관을 마쳤습니다.\n\n{v}", { name, v: notes.join("\n") }));
+    else toast(t("{name}: {path} 로 옮겼습니다", { name, path: displayPath(out.path) }));
     // 2026-12-03: 목록을 새로 읽기 전에 선택을 새 경로로 바꿔야 옛 경로가 사라졌다고 홈으로 나가지 않는다.
     if (state.selectedPath === path) state.selectedPath = out.path;
     await refreshProjects();
@@ -2537,7 +2621,7 @@ function setRollbackWarning(lines) {
 function blockedByPendingRestore() {
   const info = state.projects.find((p) => p.path === state.selectedPath);
   if (!info || !info.restore_pending) return false;
-  toast("중간에 멈춘 롤백이 있습니다. 위의 안내에서 이어서 롤백하거나 롤백 전으로 되돌리세요", true);
+  toast(t("중간에 멈춘 롤백이 있습니다. 위의 안내에서 이어서 롤백하거나 롤백 전으로 되돌리세요"), true);
   return true;
 }
 
@@ -2564,9 +2648,9 @@ async function openRollbackModal(id, onlyPath = null) {
   rollbackModalState.snapshotId = id;
   rollbackModalState.busy = false;
   $rollbackTargetId.textContent = `#${id}`;
-  $rollbackMeta.textContent = "스냅샷 정보 조회 중…";
+  $rollbackMeta.textContent = t("스냅샷 정보 조회 중…");
   $rollbackSummary.innerHTML = "";
-  $rollbackFilelist.innerHTML = '<p class="muted">변경 사항 계산 중…</p>';
+  $rollbackFilelist.innerHTML = `<p class="muted">${t("변경 사항 계산 중…")}</p>`;
   updateRollbackConfirmButton();
   $rollbackModal.classList.remove("hidden");
   $rollbackModal.setAttribute("aria-hidden", "false");
@@ -2585,7 +2669,7 @@ async function openRollbackModal(id, onlyPath = null) {
     if (request !== rollbackModalState.request) return;
 
     const when = detail && detail.timestamp ? detail.timestamp : "";
-    const note = detail && detail.note ? detail.note : "";
+    const note = detail && detail.note ? noteText(detail.note) : "";
     $rollbackMeta.textContent = `${when} · ${note}`;
 
     // 보호 목록 반영 — 이 파일들은 체크박스 비활성 + 복구 안 됨
@@ -2600,11 +2684,11 @@ async function openRollbackModal(id, onlyPath = null) {
     const u = preview.unchanged_count;
 
     const parts = [];
-    if (c) parts.push(`<span class="ch-created">+${c} 생성</span>`);
-    if (m) parts.push(`<span class="ch-modified">~${m} 수정</span>`);
-    if (d) parts.push(`<span class="ch-deleted">-${d} 삭제</span>`);
-    if (folders) parts.push(`<span>빈 폴더 ${folders}</span>`);
-    parts.push(`<span class="muted">· 그대로 ${u}</span>`);
+    if (c) parts.push(`<span class="ch-created">${t("+{c} 생성", { c })}</span>`);
+    if (m) parts.push(`<span class="ch-modified">${t("~{m} 수정", { m })}</span>`);
+    if (d) parts.push(`<span class="ch-deleted">${t("-{d} 삭제", { d })}</span>`);
+    if (folders) parts.push(`<span>${t("빈 폴더 {folders}", { folders })}</span>`);
+    parts.push(`<span class="muted">${t("· 그대로 {u}", { u })}</span>`);
     $rollbackSummary.innerHTML = parts.join(" ");
 
     const entries = (paths, kind, folder = false) => paths.map((path) => ({ path, kind, folder }));
@@ -2622,12 +2706,12 @@ async function openRollbackModal(id, onlyPath = null) {
     const info = state.projects.find((p) => p.path === projectPath);
     if (info && info.awaiting_baseline) {
       warnings.push(
-        "아직 최초 확정 전입니다. 지금 롤백하면 2차 스냅샷이 생겨 1차의 용량을 정리할 수 없게 될 수 있습니다."
+        t("아직 최초 확정 전입니다. 지금 롤백하면 2차 스냅샷이 생겨 1차의 용량을 정리할 수 없게 될 수 있습니다.")
       );
     }
     if (preview.damaged.length > 0) {
       warnings.push(
-        `백업 데이터가 손상된 파일이 ${preview.damaged.length}개 있어 폴더 전체 롤백은 할 수 없습니다. 파일별 롤백으로 나머지를 되돌릴 수 있습니다.`
+        t("백업 데이터가 손상된 파일이 {n}개 있어 폴더 전체 롤백은 할 수 없습니다. 파일별 롤백으로 나머지를 되돌릴 수 있습니다.", { n: preview.damaged.length })
       );
     }
     if (onlyPath !== null) {
@@ -2639,14 +2723,14 @@ async function openRollbackModal(id, onlyPath = null) {
         $rollbackSearch.value = onlyPath;
       } else {
         warnings.push(
-          `현재 파일이 이미 #${id}와 같거나 복원 방지·백업 제외 대상이라 되돌릴 내용이 없습니다: ${onlyPath}`
+          t("현재 파일이 이미 #{id}와 같거나 복원 방지·백업 제외 대상이라 되돌릴 내용이 없습니다: {onlyPath}", { id, onlyPath })
         );
       }
     }
     setRollbackWarning(warnings);
 
     if (rollbackModalState.files.length === 0) {
-      $rollbackFilelist.innerHTML = '<p class="muted">변경되는 항목이 없습니다. (현재 상태가 이 스냅샷과 동일)</p>';
+      $rollbackFilelist.innerHTML = `<p class="muted">${t("변경되는 항목이 없습니다. (현재 상태가 이 스냅샷과 동일)")}</p>`;
       updateRollbackConfirmButton();
     } else {
       for (const radio of $rollbackModes) {
@@ -2657,7 +2741,7 @@ async function openRollbackModal(id, onlyPath = null) {
     }
   } catch (e) {
     if (request !== rollbackModalState.request) return;
-    $rollbackFilelist.innerHTML = `<p class="muted">미리보기 조회 실패: ${escapeHtml(String(e))}</p>`;
+    $rollbackFilelist.innerHTML = `<p class="muted">${escapeHtml(t("미리보기 조회 실패: {e}", { e: String(e) }))}</p>`;
   }
 }
 
@@ -2688,7 +2772,7 @@ function rbRenderList() {
   const selectable = visible.filter((f) => isRollbackSelectable(f.path));
   const allChecked = selectable.length > 0 && selectable.every((f) => selected.has(f.path));
   const count = (kind) => files.filter((f) => f.kind === kind).length;
-  const kindText = { create: "생성", modify: "수정", delete: "삭제" };
+  const kindText = { create: t("생성"), modify: t("수정"), delete: t("삭제") };
 
   const rows = visible
     .slice(0, ROLLBACK_MAX_ROWS)
@@ -2700,26 +2784,26 @@ function rbRenderList() {
       const chk = canSelect && (full || (byFiles && selected.has(f.path))) ? "checked" : "";
       const chkAttr = byFiles && canSelect ? "" : "disabled";
       const guardTitle = isProt
-        ? "복원 방지 해제 — 이후 롤백에서 다시 복원 대상이 됨"
-        : "이 파일을 복원 방지 등록 — 이후 어떤 롤백에도 영향 없음";
+        ? t("복원 방지 해제 — 이후 롤백에서 다시 복원 대상이 됨")
+        : t("이 파일을 복원 방지 등록 — 이후 어떤 롤백에도 영향 없음");
       const guard = f.folder
         ? ""
-        : `<button class="rb-guard-toggle${isProt ? " on" : ""}" data-path="${path}" type="button" title="${guardTitle}">${isProt ? "해제" : "보호"}</button>`;
+        : `<button class="rb-guard-toggle${isProt ? " on" : ""}" data-path="${path}" type="button" title="${guardTitle}">${isProt ? t("해제") : t("보호")}</button>`;
       return `<label class="rb-row rb-row-${f.kind}${isProt ? " rb-row-protected" : ""}">
         <input type="checkbox" class="rb-check" data-path="${path}" ${chk} ${chkAttr}/>
         <span class="rb-badge rb-badge-${f.kind}">${kindText[f.kind]}</span>
-        <span class="rb-path" title="${path}">${path}</span>
-        ${f.folder ? '<span class="muted">빈 폴더</span>' : ""}
-        ${isDamaged ? '<span class="rb-badge rb-badge-delete">손상</span>' : ""}
-        ${isProt ? '<span class="rb-protected-tag">보호 중</span>' : ""}
-        ${f.path.endsWith(NOTES_FILE) ? '<span class="rb-note-tag" title="공유 메모 파일입니다. 롤백하면 그 회차의 메모로 바뀝니다.">메모</span>' : ""}
-        ${annot.path === rollbackModalState.path && isMarked(f.path, f.folder) ? '<span class="rb-mark-tag">중요</span>' : ""}
+        <span class="rb-path" title="${path}" data-i18n-skip>${path}</span>
+        ${f.folder ? `<span class="muted">${t("빈 폴더")}</span>` : ""}
+        ${isDamaged ? `<span class="rb-badge rb-badge-delete">${t("손상")}</span>` : ""}
+        ${isProt ? `<span class="rb-protected-tag">${t("보호 중")}</span>` : ""}
+        ${f.path.endsWith(NOTES_FILE) ? `<span class="rb-note-tag" title="${t("공유 메모 파일입니다. 롤백하면 그 회차의 메모로 바뀝니다.")}">${t("메모")}</span>` : ""}
+        ${annot.path === rollbackModalState.path && isMarked(f.path, f.folder) ? `<span class="rb-mark-tag">${t("중요")}</span>` : ""}
         ${guard}
       </label>`;
     })
     .join("");
   const more = visible.length > ROLLBACK_MAX_ROWS
-    ? `<div class="rb-row muted">외 ${visible.length - ROLLBACK_MAX_ROWS}개는 검색해서 찾으세요. 전체 선택에는 포함됩니다.</div>`
+    ? `<div class="rb-row muted">${t("외 {n}개는 검색해서 찾으세요. 전체 선택에는 포함됩니다.", { n: visible.length - ROLLBACK_MAX_ROWS })}</div>`
     : "";
 
   const mkFilterBtn = (key, label, n) => {
@@ -2732,19 +2816,19 @@ function rbRenderList() {
   const chosen = full ? total : byFiles ? rbSelectedPaths().length : 0;
   return `
     <div class="rb-toolbar">
-      <label class="rb-select-all" title="필터와 검색에 맞는 항목을 모두 선택합니다">
+      <label class="rb-select-all" title="${t("필터와 검색에 맞는 항목을 모두 선택합니다")}">
         <input type="checkbox" id="rb-select-all" ${full || (byFiles && allChecked) ? "checked" : ""} ${byFiles && selectable.length > 0 ? "" : "disabled"}/>
-        <span>전체 선택</span>
+        <span>${t("전체 선택")}</span>
       </label>
       <div class="rb-filter-group">
-        ${mkFilterBtn("all", "전체", files.length)}
-        ${mkFilterBtn("modify", "수정", count("modify"))}
-        ${mkFilterBtn("create", "생성", count("create"))}
-        ${mkFilterBtn("delete", "삭제", count("delete"))}
+        ${mkFilterBtn("all", t("전체"), files.length)}
+        ${mkFilterBtn("modify", t("수정"), count("modify"))}
+        ${mkFilterBtn("create", t("생성"), count("create"))}
+        ${mkFilterBtn("delete", t("삭제"), count("delete"))}
       </div>
-      <div class="rb-count">선택: <b>${chosen}</b> / ${total}</div>
+      <div class="rb-count">${t("선택:")} <b>${chosen}</b> / ${total}</div>
     </div>
-    <div class="rb-list">${rows || '<p class="muted" style="padding:10px;">표시할 항목 없음</p>'}${more}</div>
+    <div class="rb-list">${rows || `<p class="muted" style="padding:10px;">${t("표시할 항목 없음")}</p>`}${more}</div>
   `;
 }
 
@@ -2758,7 +2842,7 @@ async function toggleGuard(path) {
         path,
       });
       protectedSet.delete(path);
-      toast(`복원 방지 해제됨: ${path}`);
+      toast(t("복원 방지 해제됨: {path}", { path }));
     } else {
       await invoke("add_guard", {
         projectPath: rollbackModalState.path,
@@ -2769,11 +2853,11 @@ async function toggleGuard(path) {
       protectedSet.add(path);
       // 보호 등록 즉시 체크 해제 — 어차피 롤백 영향 없으니 UX 일관성
       rollbackModalState.selected.delete(path);
-      toast(`복원 방지 등록됨: ${path}`);
+      toast(t("복원 방지 등록됨: {path}", { path }));
     }
     rbRerender();
   } catch (e) {
-    toast(`복원 방지 설정 실패: ${e}`, true);
+    toast(t("복원 방지 설정 실패: {e}", { e }), true);
   }
 }
 
@@ -2788,18 +2872,18 @@ function rbRerender() {
 
 function updateRollbackConfirmButton() {
   const { files, mode, loaded, busy } = rollbackModalState;
-  let text = "롤백 방식 선택";
+  let text = t("롤백 방식 선택");
   let enabled = false;
   if (busy) {
-    text = "실행 중…";
+    text = t("실행 중…");
   } else if (loaded && files.length === 0) {
-    text = "변경 없음";
+    text = t("변경 없음");
   } else if (mode === "full") {
-    text = "폴더 전체 롤백";
+    text = t("폴더 전체 롤백");
     enabled = files.some((f) => isRollbackSelectable(f.path));
   } else if (mode === "files") {
     const count = rbSelectedPaths().length;
-    text = count > 0 ? `선택한 ${count}개만 롤백` : "롤백할 항목 선택";
+    text = count > 0 ? t("선택한 {count}개만 롤백", { count }) : t("롤백할 항목 선택");
     enabled = count > 0;
   }
   $btnRollbackConfirm.textContent = text;
@@ -2819,33 +2903,35 @@ function closeRollbackModal() {
 
 /** 복원 결과: 실제로 쓰고 지운 개수와 바꾸기 전 상태를 보존한 회차. */
 function restoreSummary(out) {
-  const parts = [`쓴 파일 ${out.restored ?? 0}개`, `지운 파일 ${out.deleted ?? 0}개`];
-  parts.push(out.autosave_id ? `바꾸기 전 상태는 #${out.autosave_id}에 보존` : "바꾸기 전 상태는 이미 최신 회차에 있음");
+  const parts = [t("쓴 파일 {v}개", { v: out.restored ?? 0 }), t("지운 파일 {v}개", { v: out.deleted ?? 0 })];
+  parts.push(out.autosave_id ? t("바꾸기 전 상태는 #{autosave_id}에 보존", { autosave_id: out.autosave_id }) : t("바꾸기 전 상태는 이미 최신 회차에 있음"));
   return ` · ${parts.join(" · ")}`;
 }
 
 /** 일부만 복원됐으면 실패한 파일을 알리고 true 를 반환한다. */
 function alertRestoreFailures(task, out) {
   if (out.failed.length === 0) return false;
-  const skipped = out.failed.filter((f) => f.includes("(건너뜀)"));
-  const failed = out.failed.filter((f) => !f.includes("(건너뜀)"));
+  // 2026-12-08: 백엔드 실패 문구는 화면 언어로 온다. "(건너뜀)" 과 "(skipped)" 를 모두 건너뛴 파일로 본다.
+  const skipMark = / \((?:건너뜀|skipped)\)/;
+  const skipped = out.failed.filter((f) => skipMark.test(f));
+  const failed = out.failed.filter((f) => !skipMark.test(f));
   if (failed.length === 0) {
-    const shown = skipped.slice(0, 10).map((f) => f.replace(/ \(건너뜀\).*$/, "")).join("\n");
-    const more = skipped.length > 10 ? `\n외 ${skipped.length - 10}개` : "";
+    const shown = skipped.slice(0, 10).map((f) => f.replace(/ \((?:건너뜀|skipped)\).*$/, "")).join("\n");
+    const more = skipped.length > 10 ? t("\n외 {n}개", { n: skipped.length - 10 }) : "";
     alert(
-      `${task} 중에 다른 프로그램이 바꾼 파일 ${skipped.length}개는 덮어쓰지 않고 그대로 두었습니다. 나머지는 바뀌었습니다.\n\n` +
+      t("{task} 중에 다른 프로그램이 바꾼 파일 {n}개는 덮어쓰지 않고 그대로 두었습니다. 나머지는 바뀌었습니다.\n\n", { task, n: skipped.length }) +
         `${shown}${more}\n\n` +
-        "위 안내에서 고르세요.\n" +
-        "- 이어서 롤백: 이 파일들도 되돌립니다. 지금 내용은 먼저 자동 보존 회차에 저장합니다.\n" +
-        "- 롤백 전으로: 이번 작업 전 상태로 모두 되돌립니다."
+        t("위 안내에서 고르세요.\n") +
+        t("- 이어서 롤백: 이 파일들도 되돌립니다. 지금 내용은 먼저 자동 보존 회차에 저장합니다.\n") +
+        t("- 롤백 전으로: 이번 작업 전 상태로 모두 되돌립니다.")
     );
     return true;
   }
   const shown = out.failed.slice(0, 10).join("\n");
-  const more = out.failed.length > 10 ? `\n외 ${out.failed.length - 10}개` : "";
+  const more = out.failed.length > 10 ? t("\n외 {n}개", { n: out.failed.length - 10 }) : "";
   alert(
-    `${task}를 완료하지 못했습니다. 아래 파일을 제외한 나머지만 바뀌었습니다.\n` +
-      `파일을 사용 중인 프로그램을 닫거나 디스크 공간을 확인한 뒤 '이어서 롤백'을 누르세요.\n\n${shown}${more}`
+    t("{task}를 완료하지 못했습니다. 아래 파일을 제외한 나머지만 바뀌었습니다.\n", { task }) +
+      t("파일을 사용 중인 프로그램을 닫거나 디스크 공간을 확인한 뒤 '이어서 롤백'을 누르세요.\n\n{shown}{more}", { shown, more })
   );
   return true;
 }
@@ -2862,7 +2948,7 @@ async function confirmRollback() {
   if (partial && selectedPaths.length === 0) return;
   const affected = partial ? selectedPaths : rollbackModalState.files.map((f) => f.path).filter(isRollbackSelectable);
   const markedPaths = annot.path === projectPath ? [...new Set(affected)].filter((p) => isMarked(p)) : [];
-  if (!confirmMarked("롤백하시겠습니까", markedPaths)) return;
+  if (!confirmMarked(t("롤백하시겠습니까"), markedPaths)) return;
 
   rollbackModalState.busy = true;
   updateRollbackConfirmButton();
@@ -2879,8 +2965,8 @@ async function confirmRollback() {
         });
     rollbackModalState.busy = false;
     closeRollbackModal();
-    if (!alertRestoreFailures("롤백", out)) {
-      toast(`#${id}로 롤백 완료${restoreSummary(out)}`);
+    if (!alertRestoreFailures(t("롤백"), out)) {
+      toast(t("#{id}로 롤백 완료{v}", { id, v: restoreSummary(out) }));
     }
     await refreshProjects();
     await loadAnnotations(true);
@@ -2888,7 +2974,7 @@ async function confirmRollback() {
   } catch (e) {
     rollbackModalState.busy = false;
     updateRollbackConfirmButton();
-    alert(`롤백 실패\n\n${e}`);
+    alert(t("롤백 실패\n\n{e}", { e }));
   }
 }
 
@@ -2960,8 +3046,8 @@ async function refreshRestoreButtons() {
   if (!state.selectedPath) {
     $btnUndoRestore.disabled = true;
     $btnRedoRestore.disabled = true;
-    $btnUndoRestore.title = "되돌릴 게 없습니다";
-    $btnRedoRestore.title = "다시할 게 없습니다";
+    $btnUndoRestore.title = t("되돌릴 게 없습니다");
+    $btnRedoRestore.title = t("다시할 게 없습니다");
     return;
   }
   try {
@@ -2969,8 +3055,8 @@ async function refreshRestoreButtons() {
     if (restoreRunning) return;
     $btnUndoRestore.disabled = !s.can_undo;
     $btnRedoRestore.disabled = !s.can_redo;
-    $btnUndoRestore.title = s.undo_hint || "되돌릴 게 없습니다";
-    $btnRedoRestore.title = s.redo_hint || "다시할 게 없습니다";
+    $btnUndoRestore.title = s.undo_hint || t("되돌릴 게 없습니다");
+    $btnRedoRestore.title = s.redo_hint || t("다시할 게 없습니다");
     renderRestoreBanner(s.pending);
   } catch (_) {
     $btnUndoRestore.disabled = true;
@@ -2982,16 +3068,16 @@ async function refreshRestoreButtons() {
 const $restoreBanner = document.getElementById("proj-restore-banner");
 const $btnRestoreResume = document.getElementById("btn-restore-resume");
 const $btnRestoreCancel = document.getElementById("btn-restore-cancel");
-const RESTORE_KINDS = { rollback: "롤백", undo: "되돌리기", redo: "다시하기" };
+const RESTORE_KINDS = { rollback: t("롤백"), undo: t("되돌리기"), redo: t("다시하기") };
 
 function renderRestoreBanner(pending) {
   $restoreBanner.classList.toggle("hidden", !pending);
   if (!pending) return;
-  const started = new Date(pending.started).toLocaleString();
-  const scope = pending.selected ? `선택한 ${pending.selected.length}개 파일` : "폴더 전체";
+  const started = new Date(pending.started).toLocaleString(DATE_LOCALE);
+  const scope = pending.selected ? tn("선택한 {n}개 파일", { n: pending.selected.length }) : t("폴더 전체");
   document.getElementById("proj-restore-detail").textContent =
-    `${started}에 시작한 ${RESTORE_KINDS[pending.kind]}(#${pending.target_id}, ${scope})가 정전이나 강제 종료, 사용 중인 파일 때문에 일부만 바뀐 채 멈췄습니다. ` +
-    `'이어서 롤백'은 #${pending.target_id} 상태로 마무리하고, '롤백 전으로'는 시작하기 직전 상태(#${pending.saved_id})로 되돌립니다.`;
+    t("{started}에 시작한 {v}(#{target_id}, {scope})가 정전이나 강제 종료, 사용 중인 파일 때문에 일부만 바뀐 채 멈췄습니다. ", { started, v: RESTORE_KINDS[pending.kind], target_id: pending.target_id, scope }) +
+    t("'이어서 롤백'은 #{target_id} 상태로 마무리하고, '롤백 전으로'는 시작하기 직전 상태(#{saved_id})로 되돌립니다.", { target_id: pending.target_id, saved_id: pending.saved_id });
   $btnRestoreResume.disabled = restoreRunning;
   $btnRestoreCancel.disabled = restoreRunning;
 }
@@ -3003,20 +3089,20 @@ async function finishPendingRestore(command, task) {
   $btnRestoreCancel.disabled = true;
   try {
     const out = await invoke(command, { projectPath: state.selectedPath });
-    if (!out) toast("멈춘 롤백이 없습니다");
-    else if (!alertRestoreFailures(task, out)) toast(`${task} 완료`);
+    if (!out) toast(t("멈춘 롤백이 없습니다"));
+    else if (!alertRestoreFailures(task, out)) toast(t("{task} 완료", { task }));
   } catch (e) {
-    alert(`${task} 실패\n\n${e}`);
+    alert(t("{task} 실패\n\n{e}", { task, e }));
   } finally {
     setRestoreRunning(false);
   }
   await refreshProjects();
 }
 
-$btnRestoreResume.addEventListener("click", () => finishPendingRestore("resume_restore", "이어서 롤백"));
+$btnRestoreResume.addEventListener("click", () => finishPendingRestore("resume_restore", t("이어서 롤백")));
 $btnRestoreCancel.addEventListener("click", () => {
-  if (confirm("롤백을 시작하기 직전 상태로 되돌립니다. 지금 상태도 자동 보존 회차로 저장됩니다. 계속할까요?")) {
-    finishPendingRestore("cancel_restore", "롤백 전으로 되돌리기");
+  if (confirm(t("롤백을 시작하기 직전 상태로 되돌립니다. 지금 상태도 자동 보존 회차로 저장됩니다. 계속할까요?"))) {
+    finishPendingRestore("cancel_restore", t("롤백 전으로 되돌리기"));
   }
 });
 
@@ -3026,12 +3112,12 @@ async function doUndoRestore() {
   try {
     const out = await invoke("undo_restore", { projectPath: state.selectedPath });
     if (!out) {
-      toast("더 되돌릴 게 없습니다", true);
-    } else if (!alertRestoreFailures("되돌리기", out)) {
-      toast(out.notice ? out.notice : `되돌리기 완료${restoreSummary(out)}`);
+      toast(t("더 되돌릴 게 없습니다"), true);
+    } else if (!alertRestoreFailures(t("되돌리기"), out)) {
+      toast(out.notice ? out.notice : t("되돌리기 완료{v}", { v: restoreSummary(out) }));
     }
   } catch (e) {
-    alert(`되돌리기 실패\n\n${e}`);
+    alert(t("되돌리기 실패\n\n{e}", { e }));
   } finally {
     setRestoreRunning(false);
   }
@@ -3044,12 +3130,12 @@ async function doRedoRestore() {
   try {
     const out = await invoke("redo_restore", { projectPath: state.selectedPath });
     if (!out) {
-      toast("더 다시할 게 없습니다", true);
-    } else if (!alertRestoreFailures("다시하기", out)) {
-      toast(out.notice ? out.notice : `다시하기 완료${restoreSummary(out)}`);
+      toast(t("더 다시할 게 없습니다"), true);
+    } else if (!alertRestoreFailures(t("다시하기"), out)) {
+      toast(out.notice ? out.notice : t("다시하기 완료{v}", { v: restoreSummary(out) }));
     }
   } catch (e) {
-    alert(`다시하기 실패\n\n${e}`);
+    alert(t("다시하기 실패\n\n{e}", { e }));
   } finally {
     setRestoreRunning(false);
   }
@@ -3069,11 +3155,11 @@ async function openDiff(snapshotId, filePath, baseId = null) {
   diffState.snapshotId = snapshotId;
 
   $diffFilePath.textContent = filePath;
-  $diffSnapInfo.textContent = `(스냅샷 #${snapshotId})`;
+  $diffSnapInfo.textContent = t("(스냅샷 #{snapshotId})", { snapshotId });
   $diffBadge.textContent = "";
   $diffBadge.className = "diff-badge";
   $diffBody.className = "diff-body";
-  $diffBody.innerHTML = '<div class="diff-loading">불러오는 중…</div>';
+  $diffBody.innerHTML = `<div class="diff-loading">${t("불러오는 중…")}</div>`;
   $diffModal.classList.remove("hidden");
   $diffModal.setAttribute("aria-hidden", "false");
 
@@ -3088,7 +3174,7 @@ async function openDiff(snapshotId, filePath, baseId = null) {
     renderDiff(diff);
   } catch (e) {
     if (request !== diffState.request || !diffState.open) return;
-    $diffBody.innerHTML = `<div class="diff-error">diff 조회 실패: ${escapeHtml(String(e))}</div>`;
+    $diffBody.innerHTML = `<div class="diff-error">${escapeHtml(t("diff 조회 실패: {e}", { e: String(e) }))}</div>`;
   }
 }
 
@@ -3100,25 +3186,25 @@ function renderDiff(diff) {
   $diffSnapInfo.textContent =
     diff.previous_snapshot_id != null
       ? `(#${diff.previous_snapshot_id} → #${diff.snapshot_id})`
-      : `(스냅샷 #${diff.snapshot_id})`;
+      : t("(스냅샷 #{snapshot_id})", { snapshot_id: diff.snapshot_id });
 
   // 유니파이드 뷰 레거시 클래스는 제거 — 신 뷰는 자체 배경 처리
   $diffBody.className = "diff-body";
   $diffBody.innerHTML = "";
 
   if (ct === "unchanged") {
-    $diffBody.innerHTML = '<div class="diff-empty">변경 없음</div>';
+    $diffBody.innerHTML = `<div class="diff-empty">${t("변경 없음")}</div>`;
     return;
   }
 
   if (ct === "created") {
-    const header = `신규 생성 (#${diff.snapshot_id})`;
+    const header = t("신규 생성 (#{snapshot_id})", { snapshot_id: diff.snapshot_id });
     renderSinglePane(diff.after_content, "insert", header);
     return;
   }
 
   if (ct === "deleted") {
-    const header = `삭제됨 (#${diff.previous_snapshot_id})`;
+    const header = t("삭제됨 (#{previous_snapshot_id})", { previous_snapshot_id: diff.previous_snapshot_id });
     renderSinglePane(diff.before_content, "delete", header);
     return;
   }
@@ -3130,7 +3216,7 @@ function renderDiff(diff) {
 function renderSplitDiff(diff) {
   const hunks = Array.isArray(diff.hunks) ? diff.hunks : [];
   if (hunks.length === 0) {
-    $diffBody.innerHTML = '<div class="diff-empty">변경 없음 (바이너리이거나 동일한 내용)</div>';
+    $diffBody.innerHTML = `<div class="diff-empty">${t("변경 없음 (바이너리이거나 동일한 내용)")}</div>`;
     return;
   }
 
@@ -3161,12 +3247,12 @@ function renderSplitDiff(diff) {
 
   const leftPane = buildPane(
     "left",
-    `변경 전 (#${diff.previous_snapshot_id != null ? diff.previous_snapshot_id : "?"})`,
+    t("변경 전 (#{v})", { v: diff.previous_snapshot_id != null ? diff.previous_snapshot_id : "?" }),
     left,
   );
   const rightPane = buildPane(
     "right",
-    `변경 후 (#${diff.snapshot_id})`,
+    t("변경 후 (#{snapshot_id})", { snapshot_id: diff.snapshot_id }),
     right,
   );
 
@@ -3240,8 +3326,8 @@ function setDiffNav(blocks, bodies) {
 function updateDiffNavLabel() {
   const total = diffNav.blocks.length;
   $btnDiffNext.textContent = diffNav.index < 0
-    ? `변경된 곳 ${total}곳 보기`
-    : `변경된 곳 ${diffNav.index + 1} / ${total}`;
+    ? t("변경된 곳 {total}곳 보기", { total })
+    : t("변경된 곳 {v} / {total}", { v: diffNav.index + 1, total });
 }
 
 function moveDiffNav(step) {
@@ -3254,7 +3340,7 @@ function moveDiffNav(step) {
   if (next >= total || (step < 0 && next < 0)) {
     diffNav.index = -1;
     updateDiffNavLabel();
-    toast(step > 0 ? "더 이상 변경된 곳이 없습니다. 다시 누르면 처음부터 봅니다." : "첫 번째 변경된 곳입니다.");
+    toast(step > 0 ? t("더 이상 변경된 곳이 없습니다. 다시 누르면 처음부터 봅니다.") : t("첫 번째 변경된 곳입니다."));
     return;
   }
   diffNav.index = next < 0 ? total - 1 : next;
@@ -3285,7 +3371,7 @@ const $btnDiffSize = document.getElementById("btn-diff-size");
 
 function applyDiffSize(maximized) {
   $diffModal.classList.toggle("maximized", maximized);
-  $btnDiffSize.textContent = maximized ? "원래 크기" : "최대화";
+  $btnDiffSize.textContent = maximized ? t("원래 크기") : t("최대화");
 }
 
 function toggleDiffSize() {
@@ -3375,13 +3461,13 @@ function enableCodeCopy(body, label) {
     const lineText = lineEl ? lineEl.querySelector(".diff-text").textContent : null;
     const lineNo = lineEl ? lineEl.querySelector(".line-no").textContent : "";
     openMenu(e.clientX, e.clientY, [
-      { label: "복사 (Ctrl+C)", disabled: !selected, onClick: () => copyText(selected, "선택한 내용을 복사했습니다") },
+      { label: t("복사 (Ctrl+C)"), disabled: !selected, onClick: () => copyText(selected, t("선택한 내용을 복사했습니다")) },
       lineText !== null
-        ? { label: lineNo ? `${lineNo}번 줄 복사` : "이 줄 복사", onClick: () => copyText(lineText, "줄을 복사했습니다") }
+        ? { label: lineNo ? t("{lineNo}번 줄 복사", { lineNo }) : t("이 줄 복사"), onClick: () => copyText(lineText, t("줄을 복사했습니다")) }
         : null,
       "-",
-      { label: "모두 선택 (Ctrl+A)", onClick: () => selectAllCode(body) },
-      { label: `${label.replace(/\s*\(.*\)$/, "")} 전체 복사`, onClick: () => copyText(allCodeText(body), "전체 내용을 복사했습니다") },
+      { label: t("모두 선택 (Ctrl+A)"), onClick: () => selectAllCode(body) },
+      { label: t("{v} 전체 복사", { v: label.replace(/\s*\(.*\)$/, "") }), onClick: () => copyText(allCodeText(body), t("전체 내용을 복사했습니다")) },
     ]);
   });
 }
@@ -3434,7 +3520,7 @@ function renderSinglePane(content, kindClass, headerText) {
   if (text.length === 0) {
     const empty = document.createElement("div");
     empty.className = "diff-empty";
-    empty.textContent = "(내용 없음)";
+    empty.textContent = t("(내용 없음)");
     body.appendChild(empty);
   } else {
     // 마지막이 개행으로 끝나면 split 에서 생기는 꼬리 빈 라인 제거
@@ -3469,7 +3555,7 @@ async function revealProjectItem(rel, folder) {
     const note = await invoke("open_project_item", { projectPath: state.selectedPath, rel, folder });
     if (note) toast(note);
   } catch (e) {
-    toast(`탐색기 열기 실패: ${e}`, true);
+    toast(t("탐색기 열기 실패: {e}", { e }), true);
   }
 }
 
@@ -3504,6 +3590,7 @@ function pad2(n) {
 }
 
 function monthLabel(year, month) {
+  if (IS_EN) return `${MONTHS_EN[month - 1]} ${year}`;
   return `${year}년 ${month}월`;
 }
 
@@ -3511,7 +3598,7 @@ function monthLabel(year, month) {
 async function loadCalendar() {
   const request = (calState.request = (calState.request || 0) + 1);
   if (!calState.data) {
-    $calGrid.innerHTML = '<div class="muted list-loading" style="grid-column: 1 / -1;">달력을 불러오는 중입니다…</div>';
+    $calGrid.innerHTML = `<div class="muted list-loading" style="grid-column: 1 / -1;">${t("달력을 불러오는 중입니다…")}</div>`;
   }
   try {
     const data = await invoke("get_calendar_data", {
@@ -3525,7 +3612,7 @@ async function loadCalendar() {
       await renderDayDetail(calState.selectedDate);
     }
   } catch (e) {
-    $calGrid.innerHTML = `<div class="muted" style="grid-column: 1 / -1; padding: 20px; text-align: center;">캘린더 조회 실패: ${escapeHtml(String(e))}</div>`;
+    $calGrid.innerHTML = `<div class="muted" style="grid-column: 1 / -1; padding: 20px; text-align: center;">${escapeHtml(t("캘린더 조회 실패: {e}", { e: String(e) }))}</div>`;
   }
 }
 
@@ -3643,15 +3730,18 @@ async function selectDate(date) {
   await renderDayDetail(date);
 }
 
+// 2026-12-08: 홈 달력 날짜 상세에서 펼쳐 둔 스냅샷 목록 ("날짜|프로젝트 경로").
+const daySnapOpen = new Set();
+
 async function renderDayDetail(date) {
   const request = (calState.dayRequest = (calState.dayRequest || 0) + 1);
   $dayDetailTitle.textContent = date;
-  $dayDetailBody.innerHTML = '<p class="muted">불러오는 중…</p>';
+  $dayDetailBody.innerHTML = `<p class="muted">${t("불러오는 중…")}</p>`;
   try {
     const list = await invoke("get_day_detail", { date });
     if (request !== calState.dayRequest) return;
     if (!Array.isArray(list) || list.length === 0) {
-      $dayDetailBody.innerHTML = '<p class="muted">그날은 활동 없음</p>';
+      $dayDetailBody.innerHTML = `<p class="muted">${t("그날은 활동 없음")}</p>`;
       return;
     }
 
@@ -3663,15 +3753,22 @@ async function renderDayDetail(date) {
       const name = document.createElement("div");
       name.className = "day-proj-name";
       name.append(projectDot(p.project_path), document.createTextNode(p.project_name));
-      name.title = `${p.project_path} — 클릭하여 프로젝트 열기`;
+      skipI18n(name);
+      name.title = t("{project_path} — 클릭하여 프로젝트 열기", { project_path: p.project_path });
       name.addEventListener("click", () => showProject(p.project_path));
       group.appendChild(name);
 
       const det = document.createElement("details");
       det.className = "day-snap-details";
-      det.open = true;
+      // 2026-12-08: 기본은 접고, 사용자가 펼친 목록만 새로 그릴 때 다시 펼친다.
+      const openKey = `${date}|${p.project_path}`;
+      det.open = daySnapOpen.has(openKey);
+      det.addEventListener("toggle", () => {
+        if (det.open) daySnapOpen.add(openKey);
+        else daySnapOpen.delete(openKey);
+      });
       const sum = document.createElement("summary");
-      sum.textContent = `스냅샷 (${p.snapshots.length})`;
+      sum.textContent = t("스냅샷 ({n})", { n: p.snapshots.length });
       det.appendChild(sum);
 
       const list2 = document.createElement("div");
@@ -3684,9 +3781,9 @@ async function renderDayDetail(date) {
         const changes = formatChangesInline(s);
         row.innerHTML = `
           <span class="day-snap-time">${escapeHtml(time)}</span>
-          <span class="day-snap-note">${s.note ? escapeHtml(s.note) : '<span class="muted">—</span>'}</span>
+          <span class="day-snap-note" data-i18n-skip>${s.note ? escapeHtml(noteText(s.note)) : '<span class="muted">—</span>'}</span>
           <span class="day-snap-changes">${changes}</span>
-          <span class="day-snap-files">${s.file_count}개 파일</span>
+          <span class="day-snap-files">${tn("{n}개 파일", { n: s.file_count })}</span>
         `;
         list2.appendChild(row);
       }
@@ -3699,7 +3796,7 @@ async function renderDayDetail(date) {
     $dayDetailBody.innerHTML = "";
     $dayDetailBody.appendChild(frag);
   } catch (e) {
-    $dayDetailBody.innerHTML = `<p class="muted">상세 조회 실패: ${escapeHtml(String(e))}</p>`;
+    $dayDetailBody.innerHTML = `<p class="muted">${escapeHtml(t("상세 조회 실패: {e}", { e: String(e) }))}</p>`;
   }
 }
 
@@ -3754,7 +3851,7 @@ async function gotoToday() {
     calState.selectedDate = n.date;
     await loadCalendar();
   } catch (e) {
-    toast(`오늘 조회 실패: ${e}`, true);
+    toast(t("오늘 조회 실패: {e}", { e }), true);
   }
 }
 
@@ -3777,6 +3874,43 @@ async function initCalendar() {
     await loadCalendar();
   }
 }
+
+// 2026-12-08: 트레이에 둔 채 자정을 넘기면 화면의 오늘이 전날로 남으므로, 주기적으로와 창이 다시 보일 때 날짜를 확인한다.
+const DATE_CHECK_INTERVAL_MS = 60 * 1000;
+
+async function checkDateRollover() {
+  if (!calState.today) return;
+  let n;
+  try {
+    n = await invoke("now");
+  } catch (_) {
+    return;
+  }
+  if (!n || !n.date || n.date === calState.today) return;
+  const prev = calState.today;
+  const prevYm = prev.slice(0, 7);
+  calState.today = n.date;
+  // 2026-12-08: 전날을 보고 있던 경우에만 새 날짜로 옮기고, 다른 달·날을 보고 있으면 그대로 둔다.
+  if (`${calState.year}-${String(calState.month).padStart(2, "0")}` === prevYm) {
+    const [y, m] = n.date.split("-").map((x) => parseInt(x, 10));
+    calState.year = y;
+    calState.month = m;
+  }
+  if (!calState.selectedDate || calState.selectedDate === prev) {
+    calState.selectedDate = n.date;
+  }
+  if (state.view === "home") {
+    await loadCalendar();
+  } else if (state.view === "project" && state.selectedPath) {
+    await loadProjectDetail(state.selectedPath);
+  }
+}
+
+setInterval(checkDateRollover, DATE_CHECK_INTERVAL_MS);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkDateRollover();
+});
+window.addEventListener("focus", checkDateRollover);
 
 // ---- 이벤트 바인딩 ----
 
@@ -3880,7 +4014,7 @@ async function refreshAutostart() {
     $settingsAutostart.checked = await invoke("get_autostart");
     $settingsAutostart.disabled = false;
   } catch (e) {
-    toast(`자동 실행 설정 조회 실패: ${e}`, true);
+    toast(t("자동 실행 설정 조회 실패: {e}", { e }), true);
   }
 }
 
@@ -3889,9 +4023,9 @@ async function changeAutostart() {
   $settingsAutostart.disabled = true;
   try {
     const actual = await invoke("set_autostart", { enabled });
-    toast(actual ? "윈도우 시작 시 자동 실행 켜짐" : "윈도우 시작 시 자동 실행 꺼짐");
+    toast(actual ? t("윈도우 시작 시 자동 실행 켜짐") : t("윈도우 시작 시 자동 실행 꺼짐"));
   } catch (e) {
-    toast(`자동 실행 설정 실패: ${e}`, true);
+    toast(t("자동 실행 설정 실패: {e}", { e }), true);
   }
   // 실패했거나 일부만 바뀐 경우에도 실제 윈도우 설정을 표시한다.
   await refreshAutostart();
@@ -3904,11 +4038,9 @@ const $settingsNotify = document.getElementById("settings-notify");
 document.getElementById("btn-notify-test").addEventListener("click", async () => {
   try {
     await invoke("test_notify");
-    toast("알림을 보냈습니다. 화면 오른쪽 아래를 확인하세요");
+    toast(t("알림을 보냈습니다. 화면 오른쪽 아래를 확인하세요"));
   } catch (e) {
-    alert(`알림을 띄우지 못했습니다.
-
-${e}`);
+    alert(t("알림을 띄우지 못했습니다.\n\n{e}", { e }));
   }
 });
 
@@ -3929,12 +4061,12 @@ async function refreshNotify() {
 }
 
 $settingsSnapshotNotify.addEventListener("change", async () => {
-  const labels = { always: "저장할 때마다", slow: "오래 걸릴 때만", off: "받지 않음" };
+  const labels = { always: t("저장할 때마다"), slow: t("오래 걸릴 때만"), off: t("받지 않음") };
   try {
     await invoke("set_snapshot_notify", { mode: $settingsSnapshotNotify.value });
-    toast(`스냅샷 알림: ${labels[$settingsSnapshotNotify.value]}`);
+    toast(t("스냅샷 알림: {v}", { v: labels[$settingsSnapshotNotify.value] }));
   } catch (e) {
-    toast(`알림 설정 실패: ${e}`, true);
+    toast(t("알림 설정 실패: {e}", { e }), true);
     await refreshNotify();
   }
 });
@@ -3942,10 +4074,10 @@ $settingsSnapshotNotify.addEventListener("change", async () => {
 $settingsNotify.addEventListener("change", async () => {
   try {
     await invoke("set_notify_enabled", { enabled: $settingsNotify.checked });
-    toast($settingsNotify.checked ? "윈도우 알림 켜짐" : "윈도우 알림 꺼짐");
+    toast($settingsNotify.checked ? t("윈도우 알림 켜짐") : t("윈도우 알림 꺼짐"));
     $settingsSnapshotNotify.disabled = !$settingsNotify.checked;
   } catch (e) {
-    toast(`알림 설정 실패: ${e}`, true);
+    toast(t("알림 설정 실패: {e}", { e }), true);
     await refreshNotify();
   }
 });
@@ -3958,7 +4090,7 @@ async function refreshSettingsView(first = false) {
   await refreshNotify();
   await refreshStoreBackup(first);
   $settingsCentralRoot.value = "";
-  $settingsCentralStatus.textContent = "조회 중…";
+  $settingsCentralStatus.textContent = t("조회 중…");
   $settingsMigrationBlock.classList.add("hidden");
   $settingsCentralList.innerHTML = "";
   $btnSettingsScanCentral.disabled = true;
@@ -3966,11 +4098,11 @@ async function refreshSettingsView(first = false) {
     const cfg = await invoke("get_central_config");
     if (cfg.is_configured && cfg.central_root) {
       $settingsCentralRoot.value = displayPath(cfg.central_root);
-      $settingsCentralStatus.textContent = "지정됨. 신규 프로젝트는 중앙 보관소에 저장됩니다.";
+      $settingsCentralStatus.textContent = t("지정됨. 신규 프로젝트는 중앙 보관소에 저장됩니다.");
       $btnSettingsScanCentral.disabled = false;
     } else {
       $settingsCentralRoot.value = "";
-      $settingsCentralStatus.textContent = "미지정 — 신규 프로젝트는 각 폴더의 .foldersvn/ 에 저장됩니다.";
+      $settingsCentralStatus.textContent = t("미지정 — 신규 프로젝트는 각 폴더의 .foldersvn/ 에 저장됩니다.");
     }
     const summary = await invoke("count_projects_by_mode");
     if (summary.legacy_count > 0 && cfg.is_configured) {
@@ -3980,7 +4112,7 @@ async function refreshSettingsView(first = false) {
       $settingsMigrationBlock.classList.add("hidden");
     }
   } catch (e) {
-    $settingsCentralStatus.textContent = `설정 조회 실패: ${e}`;
+    $settingsCentralStatus.textContent = t("설정 조회 실패: {e}", { e });
   }
   // 현재 선택된 프로젝트의 복원 방지 목록도 함께 갱신
   await renderGuardList();
@@ -3991,7 +4123,7 @@ async function renderGuardList() {
   if (!$list) return;
   if (!state.selectedPath) {
     $list.innerHTML =
-      '<p class="muted">프로젝트를 선택한 뒤 설정을 열면 목록이 표시됩니다.</p>';
+      `<p class="muted">${t("프로젝트를 선택한 뒤 설정을 열면 목록이 표시됩니다.")}</p>`;
     return;
   }
   try {
@@ -3999,10 +4131,10 @@ async function renderGuardList() {
       projectPath: state.selectedPath,
     });
     if (!entries || entries.length === 0) {
-      $list.innerHTML = `<p class="muted">등록된 보호 항목이 없습니다. 아래에 경로를 입력하거나, 롤백 확인 창에서 각 파일의 "보호" 버튼으로 등록할 수 있습니다.</p>`;
+      $list.innerHTML = `<p class="muted">${t("등록된 보호 항목이 없습니다. 아래에 경로를 입력하거나, 롤백 확인 창에서 각 파일의 \"보호\" 버튼으로 등록할 수 있습니다.")}</p>`;
       return;
     }
-    const kindText = { file: "파일", folder: "폴더" };
+    const kindText = { file: t("파일"), folder: t("폴더") };
     const rows = entries
       .map((e) => {
         const reason = e.reason
@@ -4010,27 +4142,27 @@ async function renderGuardList() {
           : "";
         return `<div class="guard-item">
           <span class="guard-item-kind guard-item-kind-${e.kind}">${kindText[e.kind] || e.kind}</span>
-          <span class="guard-item-path" title="${escapeHtml(e.path)}">${escapeHtml(e.path)}</span>
+          <span class="guard-item-path" title="${escapeHtml(e.path)}" data-i18n-skip>${escapeHtml(e.path)}</span>
           ${reason}
-          <button class="guard-item-remove" data-path="${escapeHtml(e.path)}" type="button">해제</button>
+          <button class="guard-item-remove" data-path="${escapeHtml(e.path)}" type="button">${t("해제")}</button>
         </div>`;
       })
       .join("");
     $list.innerHTML = rows;
   } catch (e) {
-    $list.innerHTML = `<p class="muted">보호 목록 조회 실패: ${escapeHtml(String(e))}</p>`;
+    $list.innerHTML = `<p class="muted">${escapeHtml(t("보호 목록 조회 실패: {e}", { e: String(e) }))}</p>`;
   }
 }
 
 async function addGuardFromSettings(kind) {
   if (!state.selectedPath) {
-    toast("프로젝트가 선택되지 않았습니다", true);
+    toast(t("프로젝트가 선택되지 않았습니다"), true);
     return;
   }
   const $input = document.getElementById("settings-guard-input");
   const path = ($input.value || "").trim();
   if (!path) {
-    toast(`${kind === "file" ? "파일" : "폴더"} 경로를 입력하세요`, true);
+    toast(kind === "file" ? t("파일 경로를 입력하세요") : t("폴더 경로를 입력하세요"), true);
     return;
   }
   try {
@@ -4041,10 +4173,10 @@ async function addGuardFromSettings(kind) {
       reason: null,
     });
     $input.value = "";
-    toast(`${kind === "file" ? "파일" : "폴더"} 보호 등록됨: ${path}`);
+    toast(kind === "file" ? t("파일 보호 등록됨: {path}", { path }) : t("폴더 보호 등록됨: {path}", { path }));
     await renderGuardList();
   } catch (e) {
-    toast(`보호 등록 실패: ${e}`, true);
+    toast(t("보호 등록 실패: {e}", { e }), true);
   }
 }
 
@@ -4055,10 +4187,10 @@ async function removeGuardFromSettings(path) {
       projectPath: state.selectedPath,
       path,
     });
-    toast(`보호 해제됨: ${path}`);
+    toast(t("보호 해제됨: {path}", { path }));
     await renderGuardList();
   } catch (e) {
-    toast(`보호 해제 실패: ${e}`, true);
+    toast(t("보호 해제 실패: {e}", { e }), true);
   }
 }
 
@@ -4091,27 +4223,27 @@ function openCentralChange(preview) {
   centralChangeState.open = true;
   centralChangeState.path = preview.path;
   centralChangeState.moveBlocked = Boolean(preview.move_blocked);
-  document.getElementById("central-change-path").textContent = `새 보관소: ${preview.path}`;
+  document.getElementById("central-change-path").textContent = t("새 보관소: {path}", { path: preview.path });
 
-  const free = preview.free_bytes == null ? "확인 불가" : formatBytes(preview.free_bytes);
+  const free = preview.free_bytes == null ? t("확인 불가") : formatBytes(preview.free_bytes);
   const required = preview.required_bytes > 0
-    ? `필요 공간 ${formatBytes(preview.required_bytes)}`
-    : "같은 드라이브라 추가 공간 불필요";
+    ? t("필요 공간 {size}", { size: formatBytes(preview.required_bytes) })
+    : t("같은 드라이브라 추가 공간 불필요");
   document.getElementById("central-change-capacity").textContent = preview.move_count > 0
-    ? `프로젝트 ${preview.move_count}개, 데이터 ${formatBytes(preview.total_bytes)} / ${required} / 여유 공간 ${free}`
+    ? t("프로젝트 {move_count}개, 데이터 {size} / {required} / 여유 공간 {free}", { move_count: preview.move_count, size: formatBytes(preview.total_bytes), required, free })
     : "";
 
   const reasons = [];
-  if (preview.move_blocked) reasons.push(`이동 불가: ${preview.move_blocked}`);
+  if (preview.move_blocked) reasons.push(t("이동 불가: {move_blocked}", { move_blocked: preview.move_blocked }));
   if (preview.broken_paths.length > 0) {
-    reasons.push(`기존 데이터를 찾을 수 없어 이동에서 제외: ${preview.broken_paths.join(", ")}`);
+    reasons.push(t("기존 데이터를 찾을 수 없어 이동에서 제외: {v}", { v: preview.broken_paths.join(", ") }));
   }
   const $blocked = document.getElementById("central-change-blocked");
   $blocked.textContent = reasons.join("\n");
   $blocked.classList.toggle("hidden", reasons.length === 0);
 
   document.getElementById("central-change-restart").textContent =
-    `첫 스냅샷을 만들 프로젝트: ${preview.restart_count}개`;
+    t("첫 스냅샷을 만들 프로젝트: {restart_count}개", { restart_count: preview.restart_count });
   $centralChangeProgress.classList.add("hidden");
   setCentralChangeBusy(false);
   $centralChangeModal.classList.remove("hidden");
@@ -4147,7 +4279,7 @@ async function pickCentralFolder() {
       await applyCentralChange(preview.path, "fresh");
     }
   } catch (e) {
-    alert(`중앙 보관소를 변경할 수 없습니다.\n\n${e}`);
+    alert(t("중앙 보관소를 변경할 수 없습니다.\n\n{e}", { e }));
   } finally {
     $btnSettingsPickCentral.disabled = false;
   }
@@ -4156,20 +4288,20 @@ async function pickCentralFolder() {
 async function applyCentralChange(path, mode) {
   const out = await invoke("set_central_root", { path, mode });
   if (out.mode === "noop") {
-    toast("같은 보관소입니다");
+    toast(t("같은 보관소입니다"));
   } else if (out.mode === "move") {
-    toast(`보관소 이동 완료 (${out.processed}개)`);
+    toast(t("보관소 이동 완료 ({processed}개)", { processed: out.processed }));
   } else if (out.processed > 0) {
-    toast(`새 보관소에서 시작됨 (첫 스냅샷 ${out.processed}개)`);
+    toast(t("새 보관소에서 시작됨 (첫 스냅샷 {processed}개)", { processed: out.processed }));
   } else {
-    toast("중앙 보관소 지정됨");
+    toast(t("중앙 보관소 지정됨"));
   }
   const notes = [];
   if (out.failed.length > 0) {
-    notes.push(`처리하지 못한 프로젝트 (기존 연결 유지):\n${out.failed.join("\n")}`);
+    notes.push(t("처리하지 못한 프로젝트 (기존 연결 유지):\n{v}", { v: out.failed.join("\n") }));
   }
   if (out.leftovers.length > 0) {
-    notes.push(`이동은 끝났지만 지우지 못한 원본 폴더:\n${out.leftovers.join("\n")}`);
+    notes.push(t("이동은 끝났지만 지우지 못한 원본 폴더:\n{v}", { v: out.leftovers.join("\n") }));
   }
   if (notes.length > 0) alert(notes.join("\n\n"));
   await refreshSettingsView();
@@ -4180,7 +4312,7 @@ async function applyCentralChange(path, mode) {
 /** 보관소 백업 중이면 알리고 true. 보관소를 바꾸는 작업은 백업이 끝난 뒤에 한다. */
 function blockedByStoreBackup() {
   if (!(backupState.view && backupState.view.running)) return false;
-  alert("보관소 백업 중입니다. 백업이 끝나거나 멈춘 뒤 다시 시도하세요.");
+  alert(t("보관소 백업 중입니다. 백업이 끝나거나 멈춘 뒤 다시 시도하세요."));
   return true;
 }
 
@@ -4190,13 +4322,13 @@ async function confirmCentralChange(mode) {
   const path = centralChangeState.path;
   setCentralChangeBusy(true);
   $centralChangeProgress.textContent = mode === "move"
-    ? "데이터를 이동하는 중입니다. 끝날 때까지 앱을 종료할 수 없습니다."
-    : "첫 스냅샷을 만드는 중입니다. 끝날 때까지 앱을 종료할 수 없습니다.";
+    ? t("데이터를 이동하는 중입니다. 끝날 때까지 앱을 종료할 수 없습니다.")
+    : t("첫 스냅샷을 만드는 중입니다. 끝날 때까지 앱을 종료할 수 없습니다.");
   $centralChangeProgress.classList.remove("hidden");
   try {
     await applyCentralChange(path, mode);
   } catch (e) {
-    alert(`중앙 보관소 변경 실패\n\n${e}`);
+    alert(t("중앙 보관소 변경 실패\n\n{e}", { e }));
   } finally {
     setCentralChangeBusy(false);
     closeCentralChange();
@@ -4208,40 +4340,40 @@ $btnCentralChangeFresh.addEventListener("click", () => confirmCentralChange("fre
 $btnCentralChangeMove.addEventListener("click", () => confirmCentralChange("move"));
 
 async function clearCentralFolder() {
-  if (!confirm("중앙 보관소 지정을 해제합니다. 이미 중앙 모드로 전환된 프로젝트들은 그대로 유지됩니다. 계속할까요?")) {
+  if (!confirm(t("중앙 보관소 지정을 해제합니다. 이미 중앙 모드로 전환된 프로젝트들은 그대로 유지됩니다. 계속할까요?"))) {
     return;
   }
   try {
     await invoke("clear_central_root");
-    toast("중앙 보관소 지정 해제됨");
+    toast(t("중앙 보관소 지정 해제됨"));
     await refreshSettingsView();
   } catch (e) {
-    toast(`해제 실패: ${e}`, true);
+    toast(t("해제 실패: {e}", { e }), true);
   }
 }
 
 async function migrateAllToCentral() {
   if (blockedByStoreBackup()) return;
-  if (!confirm("등록된 레거시 프로젝트들의 .foldersvn/ 데이터를 전부 중앙 보관소로 옮깁니다.\n(원본 .foldersvn/ 는 이동 후 삭제되며, 각 프로젝트 루트에 .foldersvn-link 가 생성됩니다.)\n\n진행할까요?")) {
+  if (!confirm(t("등록된 레거시 프로젝트들의 .foldersvn/ 데이터를 전부 중앙 보관소로 옮깁니다.\n(원본 .foldersvn/ 는 이동 후 삭제되며, 각 프로젝트 루트에 .foldersvn-link 가 생성됩니다.)\n\n진행할까요?"))) {
     return;
   }
   $btnSettingsMigrate.disabled = true;
-  $btnSettingsMigrate.textContent = "이전 중…";
+  $btnSettingsMigrate.textContent = t("이전 중…");
   try {
     const items = await invoke("migrate_all_to_central");
     const ok = items.filter((x) => !x.skipped && !x.error).length;
     const skipped = items.filter((x) => x.skipped).length;
     const failed = items.filter((x) => x.error).length;
     const errors = items.filter((x) => x.error).map((x) => `${x.project_path}: ${x.error}`).join("\n");
-    toast(`이전 완료: 성공 ${ok}, 건너뜀 ${skipped}, 실패 ${failed}`);
-    if (errors) alert("일부 실패:\n" + errors);
+    toast(t("이전 완료: 성공 {ok}, 건너뜀 {skipped}, 실패 {failed}", { ok, skipped, failed }));
+    if (errors) alert(t("일부 실패:\n") + errors);
     await refreshSettingsView();
     await refreshProjects();
   } catch (e) {
-    toast(`일괄 이전 실패: ${e}`, true);
+    toast(t("일괄 이전 실패: {e}", { e }), true);
   } finally {
     $btnSettingsMigrate.disabled = false;
-    $btnSettingsMigrate.textContent = "중앙 보관소로 이전";
+    $btnSettingsMigrate.textContent = t("중앙 보관소로 이전");
   }
 }
 
@@ -4251,7 +4383,7 @@ async function scanCentralProjects() {
     const list = await invoke("scan_central_projects_cmd");
     renderCentralList(list);
   } catch (e) {
-    toast(`스캔 실패: ${e}`, true);
+    toast(t("스캔 실패: {e}", { e }), true);
   } finally {
     $btnSettingsScanCentral.disabled = false;
   }
@@ -4260,7 +4392,7 @@ async function scanCentralProjects() {
 function renderCentralList(list) {
   $settingsCentralList.innerHTML = "";
   if (!list || list.length === 0) {
-    $settingsCentralList.textContent = "보관소에 등록된 프로젝트가 없습니다.";
+    $settingsCentralList.textContent = t("보관소에 등록된 프로젝트가 없습니다.");
     return;
   }
   for (const p of list) {
@@ -4274,10 +4406,10 @@ function renderCentralList(list) {
     const sub = document.createElement("div");
     sub.className = "muted central-row-sub";
     const status = p.locally_linked
-      ? "이 PC 에 연결됨"
+      ? t("이 PC 에 연결됨")
       : p.exists_locally
-      ? "원본 폴더 존재(미연결)"
-      : "원본 폴더 없음";
+      ? t("원본 폴더 존재(미연결)")
+      : t("원본 폴더 없음");
     sub.textContent = `${displayPath(p.source_path)} · ${status}`;
     meta.appendChild(name);
     meta.appendChild(sub);
@@ -4286,7 +4418,7 @@ function renderCentralList(list) {
     const btn = document.createElement("button");
     btn.className = "ghost-sm";
     btn.type = "button";
-    btn.textContent = "회차 조립";
+    btn.textContent = t("회차 조립");
     btn.addEventListener("click", () => openAssemble({ central: p.id }, p.display_name));
     row.appendChild(btn);
 
@@ -4329,14 +4461,14 @@ $btnSettingsMigrate.addEventListener("click", migrateAllToCentral);
 $btnSettingsScanCentral.addEventListener("click", scanCentralProjects);
 
 document.getElementById("btn-settings-reset").addEventListener("click", async () => {
-  if (!confirm("중앙 보관소 지정을 완전히 해제합니다. 보관소 폴더 자체와 등록된 프로젝트는 그대로 유지됩니다. 계속할까요?")) return;
+  if (!confirm(t("중앙 보관소 지정을 완전히 해제합니다. 보관소 폴더 자체와 등록된 프로젝트는 그대로 유지됩니다. 계속할까요?"))) return;
   try {
     await invoke("clear_central_root");
-    toast("중앙 보관소 지정 해제됨");
+    toast(t("중앙 보관소 지정 해제됨"));
     await refreshSettingsView();
     await refreshProjects();
   } catch (e) {
-    toast(`초기화 실패: ${e}`, true);
+    toast(t("초기화 실패: {e}", { e }), true);
   }
 });
 
@@ -4370,17 +4502,17 @@ const $btnTaskMinimize = document.getElementById("btn-task-minimize");
 const tasks = new Map();
 const TASK_SHOW_DELAY = 400; // 금방 끝나는 작업은 표시하지 않는다.
 const TASK_PHASES = {
-  count: "스캔 중",
-  check: "회차 확인 중",
-  scan: "스냅샷 저장 중",
-  mirror: "탐색기용 복사본 만드는 중",
-  verify: "백업 데이터 검사 중",
-  restore: "복원 중",
-  assemble: "조각을 맞추는 중입니다",
-  clean: "백업 데이터 정리 중",
-  move: "이동 중",
-  tidy: "옛 위치 정리 중",
-  backup: "보관소 복사 중",
+  count: t("스캔 중"),
+  check: t("회차 확인 중"),
+  scan: t("스냅샷 저장 중"),
+  mirror: t("탐색기용 복사본 만드는 중"),
+  verify: t("백업 데이터 검사 중"),
+  restore: t("복원 중"),
+  assemble: t("조각을 맞추는 중입니다"),
+  clean: t("백업 데이터 정리 중"),
+  move: t("이동 중"),
+  tidy: t("옛 위치 정리 중"),
+  backup: t("보관소 복사 중"),
 };
 
 function createTaskRow(p) {
@@ -4404,7 +4536,7 @@ function createTaskRow(p) {
   // 작게 보던 작업은 누르면 다시 크게 본다.
   const expand = make("button", "task-expand ghost-sm");
   expand.type = "button";
-  expand.textContent = "크게 보기";
+  expand.textContent = t("크게 보기");
   expand.addEventListener("click", () => {
     task.mini = false;
     renderTasks();
@@ -4442,8 +4574,9 @@ listen("task-progress", (evt) => {
   if (!tasks.has(p.id)) tasks.set(p.id, createTaskRow(p));
   const { phase, file, bar, detail } = tasks.get(p.id);
   // 변경 확인과 복원 준비에서도 같은 단계를 거치므로 전체 작업에 맞는 이름을 쓴다.
-  phase.textContent = p.phase === "scan" && !/스냅샷|재등록|보관소/.test(p.title)
-    ? "파일 확인 중"
+  // 2026-12-08: 작업 제목은 백엔드가 화면 언어로 보낸다. 한국어·영어 낱말을 모두 본다.
+  phase.textContent = p.phase === "scan" && !/스냅샷|재등록|보관소|(?:first|manual) snapshot|storage/i.test(p.title)
+    ? t("파일 확인 중")
     : TASK_PHASES[p.phase];
   if (p.file) {
     file.textContent = p.file.replaceAll("/", "\\");
@@ -4452,7 +4585,7 @@ listen("task-progress", (evt) => {
 
   if (p.phase === "count") {
     bar.removeAttribute("value"); // 전체 크기를 알기 전에는 퍼센트를 표시하지 않는다.
-    detail.textContent = `파일 ${p.files.toLocaleString()}개 · 용량 ${formatBytes(p.bytes)}`;
+    detail.textContent = t("파일 {files}개 · 용량 {size}", { files: p.files.toLocaleString(), size: formatBytes(p.bytes) });
     return;
   }
   // 큰 파일이 있어도 실제 진행에 가깝도록, 전체 용량을 알면 용량을 기준으로 계산한다.
@@ -4465,11 +4598,11 @@ listen("task-progress", (evt) => {
     : formatBytes(p.bytes);
   bar.value = percent;
   if (p.phase === "check") {
-    detail.textContent = `회차 ${p.files.toLocaleString()} / ${p.total_files.toLocaleString()}개 · ${percent}%`;
+    detail.textContent = t("회차 {files} / {total_files}개 · {percent}%", { files: p.files.toLocaleString(), total_files: p.total_files.toLocaleString(), percent });
     return;
   }
   detail.textContent =
-    `파일 ${p.files.toLocaleString()} / ${p.total_files.toLocaleString()}개 · 용량 ${size} · ${percent}%`;
+    t("파일 {files} / {total_files}개 · 용량 {size} · {percent}%", { files: p.files.toLocaleString(), total_files: p.total_files.toLocaleString(), size, percent });
 });
 
 listen("task-finished", (evt) => {
@@ -4482,7 +4615,7 @@ listen("task-finished", (evt) => {
 });
 
 listen("quit-blocked", () => {
-  toast("진행 중인 작업이 끝난 뒤 종료할 수 있습니다", true);
+  toast(t("진행 중인 작업이 끝난 뒤 종료할 수 있습니다"), true);
 });
 
 listen("backup-status-changed", async () => {
@@ -4494,7 +4627,7 @@ listen("backup-status-changed", async () => {
 listen("snapshot-created", async (evt) => {
   const [path, id] = evt.payload;
   const name = path.split(/[\\/]/).pop();
-  toast(`자동 스냅샷 #${id} · ${name}`);
+  toast(t("자동 스냅샷 #{id} · {name}", { id, name }));
   scheduleSnapshotRefresh(path);
 });
 
@@ -4548,7 +4681,7 @@ function buildScopeTree(files) {
   const node = (name, path, parent) => ({
     name, path, parent, size: 0, files: 0, missing: 0, children: null,
   });
-  const root = node("전체", "", null);
+  const root = node(t("전체"), "", null);
   root.children = new Map();
   for (const file of files) {
     const parts = file.path.split("/");
@@ -4647,28 +4780,28 @@ function scopeDescription(item) {
 
 // 흔한 소스 폴더 이름. 빼도 되는지는 말하지 않고 무엇인지만 보여준다.
 const SCOPE_FOLDER_HINTS = {
-  src: "소스 코드",
-  app: "소스 코드",
-  lib: "라이브러리 코드",
-  components: "화면 구성 코드",
-  pages: "화면 코드",
-  public: "공개 파일·이미지",
-  static: "공개 파일·이미지",
-  assets: "이미지·리소스",
-  resources: "리소스",
-  docs: "문서",
-  doc: "문서",
-  scripts: "스크립트",
-  test: "테스트 코드",
-  tests: "테스트 코드",
-  config: "설정",
-  conf: "설정",
-  data: "자료",
-  sql: "DB 스크립트",
-  migrations: "DB 변경 기록",
-  electron: "데스크톱 앱 코드",
-  ".github": "GitHub 설정",
-  ".vscode": "편집기 설정",
+  src: t("소스 코드"),
+  app: t("소스 코드"),
+  lib: t("라이브러리 코드"),
+  components: t("화면 구성 코드"),
+  pages: t("화면 코드"),
+  public: t("공개 파일·이미지"),
+  static: t("공개 파일·이미지"),
+  assets: t("이미지·리소스"),
+  resources: t("리소스"),
+  docs: t("문서"),
+  doc: t("문서"),
+  scripts: t("스크립트"),
+  test: t("테스트 코드"),
+  tests: t("테스트 코드"),
+  config: t("설정"),
+  conf: t("설정"),
+  data: t("자료"),
+  sql: t("DB 스크립트"),
+  migrations: t("DB 변경 기록"),
+  electron: t("데스크톱 앱 코드"),
+  ".github": t("GitHub 설정"),
+  ".vscode": t("편집기 설정"),
 };
 
 function renderScope() {
@@ -4696,9 +4829,9 @@ function renderScope() {
       // 안에 백업하는 것과 빼는 것이 섞여 있으면 반쯤 체크로 보여준다.
       check.indeterminate = isFolder && off > 0 && off < item.files;
       check.title = excluded
-        ? (parentExcluded && !rule ? "상위 폴더가 제외되어 있습니다. 체크하면 이 항목만 예외로 백업합니다" : "체크하면 백업합니다")
-        : "체크를 해제하면 백업하지 않습니다";
-      check.setAttribute("aria-label", `${item.name} 백업`);
+        ? (parentExcluded && !rule ? t("상위 폴더가 제외되어 있습니다. 체크하면 이 항목만 예외로 백업합니다") : t("체크하면 백업합니다"))
+        : t("체크를 해제하면 백업하지 않습니다");
+      check.setAttribute("aria-label", t("{name} 백업", { name: item.name }));
       check.addEventListener("click", (e) => e.stopPropagation());
       check.addEventListener("change", () => {
         setScopeIncluded(item, check.checked);
@@ -4711,17 +4844,17 @@ function renderScope() {
       icon.innerHTML = isFolder ? ICONS.folder : ICONS.file;
 
       const nameCell = scopeElement("span", "scope-name", "");
-      const label = scopeElement("span", "scope-label", item.name);
+      const label = skipI18n(scopeElement("span", "scope-label", item.name));
       label.title = item.path;
       nameCell.append(label, ...annotationBadges(item.path, isFolder));
       if (item.missing > 0) {
-        nameCell.append(scopeElement("span", "scope-missing", isFolder ? `원본 없음 ${item.missing.toLocaleString()}개` : "원본 없음"));
+        nameCell.append(scopeElement("span", "scope-missing", isFolder ? t("원본 없음 {missing}개", { missing: item.missing.toLocaleString() }) : t("원본 없음")));
       }
 
       const desc = scopeElement("span", "scope-desc", "");
       // 제외한 폴더의 하위 항목은 흐리게만 보여주고 같은 표시를 반복하지 않는다.
-      if (rule === "ex") desc.append(scopeElement("span", "suggest-chip suggest-off", "백업 제외"));
-      else if (rule === "in") desc.append(scopeElement("span", "suggest-chip suggest-keep", "예외로 백업"));
+      if (rule === "ex") desc.append(scopeElement("span", "suggest-chip suggest-off", tc("백업 제외", "chip")));
+      else if (rule === "in") desc.append(scopeElement("span", "suggest-chip suggest-keep", t("예외로 백업")));
       else if (!excluded) {
         const chip = scopeDescription(item);
         if (chip) desc.append(chip);
@@ -4733,13 +4866,13 @@ function renderScope() {
         icon,
         nameCell,
         desc,
-        scopeElement("span", "scope-count", isFolder ? `${item.files.toLocaleString()}개` : ""),
+        scopeElement("span", "scope-count", isFolder ? t("{files}개", { files: item.files.toLocaleString() }) : ""),
         scopeElement("span", "scope-size", formatBytes(item.size)),
         sizeBar(item.size, maxSize)
       );
       if (isFolder) {
         row.classList.add("clickable");
-        row.title = open ? "클릭하면 접습니다" : "클릭하면 펼칩니다";
+        row.title = open ? t("클릭하면 접습니다") : t("클릭하면 펼칩니다");
         row.addEventListener("click", () => {
           if (open) scopeState.expanded.delete(item.path);
           else scopeState.expanded.add(item.path);
@@ -4755,19 +4888,19 @@ function renderScope() {
     }
     if (items.length > SCOPE_MAX_ROWS) {
       const hidden = (items.length - SCOPE_MAX_ROWS).toLocaleString();
-      const more = scopeElement("div", "scope-row scope-more muted", `용량이 작은 항목 ${hidden}개는 표시하지 않습니다.`);
+      const more = scopeElement("div", "scope-row scope-more muted", t("용량이 작은 항목 {hidden}개는 표시하지 않습니다.", { hidden }));
       more.style.setProperty("--depth", depth);
       rows.push(more);
     }
   };
   addRows(root, 0, false);
-  if (rows.length === 0) rows.push(scopeElement("div", "scope-row scope-more muted", "파일이 없습니다."));
+  if (rows.length === 0) rows.push(scopeElement("div", "scope-row scope-more muted", t("파일이 없습니다.")));
   $scopeList.replaceChildren(...rows);
 
   const { files: off, size: offSize } = stats.get(root);
   $scopeTotal.textContent =
-    `백업 ${(root.files - off).toLocaleString()}개 · ${formatBytes(root.size - offSize)}` +
-    `   |   제외 ${off.toLocaleString()}개 · ${formatBytes(offSize)}`;
+    t("백업 {v}개 · {size}", { v: (root.files - off).toLocaleString(), size: formatBytes(root.size - offSize) }) +
+    t("   |   제외 {off}개 · {size}", { off: off.toLocaleString(), size: formatBytes(offSize) });
 }
 
 /** 펼치거나 체크를 바꿔도 보던 위치를 유지한다. */
@@ -4782,8 +4915,8 @@ function showScopeStep(review) {
   $scopeReview.classList.toggle("hidden", !review);
   $btnScopeBack.classList.toggle("hidden", !review);
   $btnScopeNext.className = review ? "danger" : "primary";
-  if (review) $btnScopeNext.textContent = "최초 확정";
-  else $btnScopeNext.textContent = scopeState.awaiting ? "다음" : "저장";
+  if (review) $btnScopeNext.textContent = t("최초 확정");
+  else $btnScopeNext.textContent = scopeState.awaiting ? t("다음") : t("저장");
   if (!review) {
     scopeState.plan = null;
     $btnScopeNext.disabled = scopeState.busy || scopeState.loading;
@@ -4812,8 +4945,8 @@ async function openScope(preExclude = null) {
     excluded: new Map(),
   });
   document.getElementById("scope-title").textContent =
-    `${info ? info.name : ""} — ${scopeState.awaiting ? "정리하고 최초 확정" : "백업 제외"}`;
-  $scopeNotice.textContent = "파일 목록을 확인하는 중…";
+    `${info ? info.name : ""} — ${scopeState.awaiting ? t("정리하고 최초 확정") : t("백업 제외")}`;
+  $scopeNotice.textContent = t("파일 목록을 확인하는 중…");
   $scopeList.replaceChildren();
   $scopeTotal.textContent = "";
   showScopeStep(false);
@@ -4827,8 +4960,8 @@ async function openScope(preExclude = null) {
     scopeState.root = buildScopeTree(scope.files);
     scopeState.excluded = new Map(scope.excluded.map((path) => [path.toLowerCase(), path]));
     $scopeNotice.textContent = scopeState.awaiting
-      ? "백업하지 않을 폴더와 파일의 체크를 해제하세요. 원본 파일은 지우지 않으며, 롤백할 때도 건드리지 않습니다."
-      : "체크를 해제하면 다음 스냅샷부터 저장하지 않고, 롤백할 때도 건드리지 않습니다. 원본 파일과 이미 저장된 백업 데이터는 지우지 않습니다.";
+      ? t("백업하지 않을 폴더와 파일의 체크를 해제하세요. 원본 파일은 지우지 않으며, 롤백할 때도 건드리지 않습니다.")
+      : t("체크를 해제하면 다음 스냅샷부터 저장하지 않고, 롤백할 때도 건드리지 않습니다. 원본 파일과 이미 저장된 백업 데이터는 지우지 않습니다.");
     if (preExclude) {
       let node = scopeState.root;
       for (const part of preExclude.split("/")) {
@@ -4840,8 +4973,7 @@ async function openScope(preExclude = null) {
         setScopeIncluded(node, false);
         // 들어 있는 폴더를 모두 펼쳐 바로 보이게 한다.
         for (let n = node.parent; n && n.path; n = n.parent) scopeState.expanded.add(n.path);
-        $scopeNotice.textContent = `${preExclude} 의 체크를 해제해 두었습니다. 확인한 뒤 진행하세요.
-` + $scopeNotice.textContent;
+        $scopeNotice.textContent = t("{preExclude} 의 체크를 해제해 두었습니다. 확인한 뒤 진행하세요.\n", { preExclude }) + $scopeNotice.textContent;
       }
     }
     showScopeStep(false);
@@ -4852,7 +4984,7 @@ async function openScope(preExclude = null) {
     }
   } catch (e) {
     if (request !== scopeState.request) return;
-    $scopeNotice.textContent = `파일 목록을 불러오지 못했습니다.\n${e}`;
+    $scopeNotice.textContent = t("파일 목록을 불러오지 못했습니다.\n{e}", { e });
   }
 }
 
@@ -4871,43 +5003,43 @@ function renderScopeReview(plan) {
   const parts = [];
   const line = (text, className = "") => parts.push(scopeElement("div", className, text));
   const pathList = (paths) => {
-    const more = paths.length > 200 ? `\n외 ${(paths.length - 200).toLocaleString()}개` : "";
+    const more = paths.length > 200 ? t("\n외 {v}개", { v: (paths.length - 200).toLocaleString() }) : "";
     parts.push(scopeElement("div", "scope-paths", paths.slice(0, 200).join("\n") + more));
   };
 
   const exceptions = plan.excluded.filter((p) => p.startsWith(INCLUDE_PREFIX)).map((p) => p.slice(1));
   const rules = plan.excluded.filter((p) => !p.startsWith(INCLUDE_PREFIX));
-  line(`백업 제외 항목 ${rules.length.toLocaleString()}개`);
+  line(t("백업 제외 항목 {n}개", { n: rules.length.toLocaleString() }));
   if (rules.length > 0) pathList(rules);
   if (exceptions.length > 0) {
-    line(`제외한 폴더 안에서 예외로 백업하는 항목 ${exceptions.length.toLocaleString()}개`);
+    line(t("제외한 폴더 안에서 예외로 백업하는 항목 {n}개", { n: exceptions.length.toLocaleString() }));
     pathList(exceptions);
   }
   if (plan.snapshot_id === null) {
     line(
-      "첫 스냅샷만 있는 상태가 아니어서 이미 저장된 백업 데이터는 정리하지 않습니다. 앞으로의 백업에서만 제외합니다.",
+      t("첫 스냅샷만 있는 상태가 아니어서 이미 저장된 백업 데이터는 정리하지 않습니다. 앞으로의 백업에서만 제외합니다."),
       "rollback-notice"
     );
   } else {
     const generated = plan.generated_files || 0;
     const chosen = plan.removed_files - generated;
-    line(`스냅샷 #${plan.snapshot_id}에 남는 파일: ${plan.kept_files.toLocaleString()}개`);
-    line(`스냅샷 #${plan.snapshot_id}에서 빼는 파일: ${plan.removed_files.toLocaleString()}개`);
+    line(t("스냅샷 #{snapshot_id}에 남는 파일: {kept_files}개", { snapshot_id: plan.snapshot_id, kept_files: plan.kept_files.toLocaleString() }));
+    line(t("스냅샷 #{snapshot_id}에서 빼는 파일: {removed_files}개", { snapshot_id: plan.snapshot_id, removed_files: plan.removed_files.toLocaleString() }));
     if (generated > 0) {
-      line(`  - 체크를 해제한 항목: ${chosen.toLocaleString()}개`);
-      line(`  - 빌드 캐시 폴더: ${generated.toLocaleString()}개`);
+      line(t("  - 체크를 해제한 항목: {chosen}개", { chosen: chosen.toLocaleString() }));
+      line(t("  - 빌드 캐시 폴더: {generated}개", { generated: generated.toLocaleString() }));
       line(
-        "빌드 캐시 폴더(.next 등)는 다시 빌드하면 생기므로 처음부터 백업하지 않는 폴더라 정리 목록에 나오지 않습니다. " +
-          "첫 스냅샷에 들어가 있던 것만 이번에 함께 뺍니다. 원본 폴더는 그대로 둡니다.",
+        t("빌드 캐시 폴더(.next 등)는 다시 빌드하면 생기므로 처음부터 백업하지 않는 폴더라 정리 목록에 나오지 않습니다. ") +
+          t("첫 스냅샷에 들어가 있던 것만 이번에 함께 뺍니다. 원본 폴더는 그대로 둡니다."),
         "rollback-notice"
       );
       const folders = Object.entries(plan.generated_folders || {}).sort((x, y) => y[1] - x[1]);
-      if (folders.length > 0) pathList(folders.map(([path, n]) => `${path}  (${n.toLocaleString()}개)`));
+      if (folders.length > 0) pathList(folders.map(([path, n]) => t("{path}  ({n}개)", { path, n: n.toLocaleString() })));
     }
-    line(`확보할 용량: ${formatBytes(plan.freed_bytes)} (백업 데이터와 latest 복사본)`);
+    line(t("확보할 용량: {size} (백업 데이터와 latest 복사본)", { size: formatBytes(plan.freed_bytes) }));
     if (plan.removed_files > 0) {
       line(
-        "원본 파일은 지우지 않습니다. 하지만 뺀 파일의 백업본은 영구 삭제되어, 첫 스냅샷 당시의 내용으로 되돌릴 수 없습니다.",
+        t("원본 파일은 지우지 않습니다. 하지만 뺀 파일의 백업본은 영구 삭제되어, 첫 스냅샷 당시의 내용으로 되돌릴 수 없습니다."),
         "rollback-notice"
       );
     }
@@ -4915,19 +5047,19 @@ function renderScopeReview(plan) {
   let consent = null;
   if (plan.missing_originals.length > 0) {
     const count = plan.missing_originals.length.toLocaleString();
-    line(`원본이 없는 파일 ${count}개: 백업본을 지우면 되살릴 수 없습니다.`, "scope-missing");
+    line(t("원본이 없는 파일 {count}개: 백업본을 지우면 되살릴 수 없습니다.", { count }), "scope-missing");
     pathList(plan.missing_originals);
     const label = document.createElement("label");
     consent = document.createElement("input");
     consent.type = "checkbox";
     consent.id = "scope-consent";
-    label.append(consent, ` 원본이 없는 ${count}개의 백업본도 영구 삭제합니다.`);
+    label.append(consent, t(" 원본이 없는 {count}개의 백업본도 영구 삭제합니다.", { count }));
     parts.push(label);
     consent.addEventListener("change", () => {
       $btnScopeNext.disabled = scopeState.busy || !consent.checked;
     });
   }
-  line("확정하면 자동 백업이 시작되고, 첫 스냅샷 이후 바뀐 내용이 있으면 바로 저장합니다.");
+  line(t("확정하면 자동 백업이 시작되고, 첫 스냅샷 이후 바뀐 내용이 있으면 바로 저장합니다."));
   $scopeReview.replaceChildren(...parts);
   $btnScopeNext.disabled = consent !== null;
 }
@@ -4944,7 +5076,7 @@ async function submitScope() {
       await invoke("set_excluded", { projectPath, excluded });
       setScopeBusy(false);
       closeScope();
-      toast("백업 제외 목록 저장됨");
+      toast(t("백업 제외 목록 저장됨"));
     } else if (!plan) {
       const next = await invoke("plan_baseline", { projectPath, excluded });
       setScopeBusy(false);
@@ -4957,16 +5089,16 @@ async function submitScope() {
       setScopeBusy(false);
       closeScope();
       if (out.warnings.length > 0) {
-        alert(`최초 확정은 완료됐지만 일부 데이터를 정리하지 못했습니다.\n\n${out.warnings.join("\n")}`);
+        alert(t("최초 확정은 완료됐지만 일부 데이터를 정리하지 못했습니다.\n\n{v}", { v: out.warnings.join("\n") }));
       } else {
-        toast(`최초 확정 완료 · ${formatBytes(out.freed_bytes)} 확보 · 자동 백업 시작`);
+        toast(t("최초 확정 완료 · {size} 확보 · 자동 백업 시작", { size: formatBytes(out.freed_bytes) }));
       }
     }
   } catch (e) {
     setScopeBusy(false);
     // 확인한 뒤 상태가 달라졌을 수 있으므로 다시 선택하고 확인하게 한다.
     showScopeStep(false);
-    alert(`${awaiting ? "최초 확정" : "저장"} 실패\n\n${e}`);
+    alert(awaiting ? t("최초 확정 실패\n\n{e}", { e }) : t("저장 실패\n\n{e}", { e }));
   }
   await refreshProjects();
 }
@@ -5007,7 +5139,7 @@ function updateAssemble() {
   $btnAssemblePick.disabled = busy;
   if (consent) consent.disabled = busy;
   $btnAssembleNext.classList.toggle("hidden", done);
-  $btnAssembleNext.textContent = plan ? "조립 시작" : "조각 검사";
+  $btnAssembleNext.textContent = plan ? t("조립 시작") : t("조각 검사");
   $btnAssembleNext.disabled = busy || !ready || (consent !== null && !consent.checked);
   $btnAssembleOpen.classList.toggle("hidden", !done);
 }
@@ -5020,7 +5152,7 @@ function resetAssemblePlan() {
 }
 
 function assemblePathList(paths) {
-  const more = paths.length > 200 ? `\n외 ${(paths.length - 200).toLocaleString()}개` : "";
+  const more = paths.length > 200 ? t("\n외 {v}개", { v: (paths.length - 200).toLocaleString() }) : "";
   return scopeElement("div", "scope-paths", paths.slice(0, 200).join("\n") + more);
 }
 
@@ -5028,8 +5160,8 @@ async function openAssemble(source, name, snapshotId = null) {
   if (assembleState.open) return;
   const request = ++assembleState.request;
   Object.assign(assembleState, { open: true, source, done: false });
-  document.getElementById("assemble-title").textContent = `${name} — 회차 조립`;
-  $assembleSnapshot.replaceChildren(new Option("회차를 불러오는 중입니다…", ""));
+  document.getElementById("assemble-title").textContent = t("{name} — 회차 조립", { name });
+  $assembleSnapshot.replaceChildren(new Option(t("회차를 불러오는 중입니다…"), ""));
   $assembleDest.value = "";
   resetAssemblePlan();
   $assembleModal.classList.remove("hidden");
@@ -5040,8 +5172,8 @@ async function openAssemble(source, name, snapshotId = null) {
     $assembleSnapshot.replaceChildren();
     for (const s of snaps) {
       const text = s.damaged
-        ? `#${s.id} 손상됨`
-        : `#${s.id} · ${s.timestamp} · 파일 ${s.file_count.toLocaleString()}개 · ${s.note}`;
+        ? t("#{id} 손상됨", { id: s.id })
+        : tn("#{id} · {timestamp} · 파일 {n}개 · {note}", { id: s.id, timestamp: s.timestamp, n: s.file_count.toLocaleString(), note: noteText(s.note) });
       const option = new Option(text, s.id);
       option.disabled = Boolean(s.damaged);
       $assembleSnapshot.append(option);
@@ -5051,14 +5183,14 @@ async function openAssemble(source, name, snapshotId = null) {
     $assembleSnapshot.value = chosen ? String(chosen.id) : "";
     if (!chosen) {
       $assembleResult.replaceChildren(
-        scopeElement("div", "scope-missing", "조립할 수 있는 회차가 없습니다.")
+        scopeElement("div", "scope-missing", t("조립할 수 있는 회차가 없습니다."))
       );
     }
     updateAssemble();
   } catch (e) {
     if (request !== assembleState.request) return;
     $assembleResult.replaceChildren(
-      scopeElement("div", "scope-missing", `회차를 불러오지 못했습니다: ${e}`)
+      scopeElement("div", "scope-missing", t("회차를 불러오지 못했습니다: {e}", { e }))
     );
   }
 }
@@ -5080,7 +5212,7 @@ async function pickAssembleDest() {
     $assembleDest.value = dest;
     updateAssemble();
   } catch (e) {
-    toast(`폴더 선택 실패: ${e}`, true);
+    toast(t("폴더 선택 실패: {e}", { e }), true);
   }
 }
 
@@ -5088,22 +5220,22 @@ function renderAssemblePlan(plan) {
   const parts = [];
   const line = (text, className = "") => parts.push(scopeElement("div", className, text));
   const ready = plan.files - plan.damaged.length;
-  line(`조립할 파일: ${ready.toLocaleString()}개 · ${formatBytes(plan.bytes)}`);
+  line(t("조립할 파일: {ready}개 · {size}", { ready: ready.toLocaleString(), size: formatBytes(plan.bytes) }));
   if (!plan.has_folders) {
-    line("빈 폴더를 기록하기 전에 만든 회차라 빈 폴더는 만들지 않습니다.", "muted");
+    line(t("빈 폴더를 기록하기 전에 만든 회차라 빈 폴더는 만들지 않습니다."), "muted");
   }
   if (plan.damaged.length === 0) {
-    line("모든 조각이 정상입니다.");
+    line(t("모든 조각이 정상입니다."));
   } else {
     const count = plan.damaged.length.toLocaleString();
-    line(`조각이 손상됐거나 없는 파일 ${count}개: 이 회차에서는 되살릴 수 없습니다.`, "scope-missing");
+    line(t("조각이 손상됐거나 없는 파일 {count}개: 이 회차에서는 되살릴 수 없습니다.", { count }), "scope-missing");
     parts.push(assemblePathList(plan.damaged));
     const label = document.createElement("label");
     const consent = document.createElement("input");
     consent.type = "checkbox";
     consent.id = "assemble-consent";
     consent.addEventListener("change", updateAssemble);
-    label.append(consent, ` 이 ${count}개를 빼고 나머지만 조립합니다.`);
+    label.append(consent, t(" 이 {count}개를 빼고 나머지만 조립합니다.", { count }));
     parts.push(label);
     assembleState.consent = consent;
   }
@@ -5114,24 +5246,24 @@ function renderAssembleOutcome(out) {
   const parts = [];
   const line = (text, className = "") => parts.push(scopeElement("div", className, text));
   const complete = out.failed.length === 0 && out.skipped.length === 0;
-  line(complete ? "조립을 완료했습니다." : "일부 파일을 빼고 조립했습니다.", complete ? "" : "scope-missing");
+  line(complete ? t("조립을 완료했습니다.") : t("일부 파일을 빼고 조립했습니다."), complete ? "" : "scope-missing");
   if (out.resumed) {
-    line(`멈췄던 조립을 이어서 했습니다. 이미 맞게 만들어진 파일 ${out.reused.toLocaleString()}개는 그대로 썼습니다.`);
+    line(t("멈췄던 조립을 이어서 했습니다. 이미 맞게 만들어진 파일 {reused}개는 그대로 썼습니다.", { reused: out.reused.toLocaleString() }));
   }
-  line(`만든 파일: ${out.written.toLocaleString()}개 · ${formatBytes(out.bytes)}`);
+  line(t("만든 파일: {written}개 · {size}", { written: out.written.toLocaleString(), size: formatBytes(out.bytes) }));
   line($assembleDest.value, "muted");
   if (out.skipped.length > 0) {
-    line(`손상돼서 뺀 파일 ${out.skipped.length.toLocaleString()}개`, "scope-missing");
+    line(t("손상돼서 뺀 파일 {n}개", { n: out.skipped.length.toLocaleString() }), "scope-missing");
     parts.push(assemblePathList(out.skipped));
   }
   if (out.failed.length > 0) {
     line(
-      `만들지 못한 항목 ${out.failed.length.toLocaleString()}개: 원인을 해결한 뒤 같은 폴더를 선택하면 이어서 조립합니다.`,
+      t("만들지 못한 항목 {n}개: 원인을 해결한 뒤 같은 폴더를 선택하면 이어서 조립합니다.", { n: out.failed.length.toLocaleString() }),
       "scope-missing"
     );
     parts.push(assemblePathList(out.failed));
   }
-  line("이 폴더는 등록되지 않았으므로 자동으로 백업되지 않습니다.", "muted");
+  line(t("이 폴더는 등록되지 않았으므로 자동으로 백업되지 않습니다."), "muted");
   $assembleResult.replaceChildren(...parts);
 }
 
@@ -5153,7 +5285,7 @@ async function submitAssemble() {
       renderAssembleOutcome(out);
     }
   } catch (e) {
-    alert(`${plan ? "조립" : "조각 검사"} 실패\n\n${e}`);
+    alert(plan ? t("조립 실패\n\n{e}", { e }) : t("조각 검사 실패\n\n{e}", { e }));
   } finally {
     assembleState.busy = false;
     updateAssemble();
@@ -5167,7 +5299,7 @@ $btnAssembleOpen.addEventListener("click", async () => {
   try {
     await invoke("open_folder", { path: $assembleDest.value });
   } catch (e) {
-    toast(`폴더 열기 실패: ${e}`, true);
+    toast(t("폴더 열기 실패: {e}", { e }), true);
   }
 });
 document.getElementById("btn-assemble-close").addEventListener("click", closeAssemble);
@@ -5214,18 +5346,18 @@ function updateStorage() {
   $btnStorageBack.disabled = busy;
   $btnStorageNext.className = plan ? "danger" : "primary";
   if (plan) {
-    $btnStorageNext.textContent = plan.ids.length > 0 ? `${plan.ids.length}개 회차 영구 삭제` : "정리";
+    $btnStorageNext.textContent = plan.ids.length > 0 ? tn("{n}개 회차 영구 삭제", { n: plan.ids.length }) : t("정리");
     $btnStorageNext.disabled = busy || (consent !== null && !consent.checked);
   } else {
-    $btnStorageNext.textContent = selected.size > 0 ? `선택한 ${selected.size}개 삭제 확인` : "쓰지 않는 데이터 확인";
+    $btnStorageNext.textContent = selected.size > 0 ? t("선택한 {size}개 삭제 확인", { size: selected.size }) : t("쓰지 않는 데이터 확인");
     $btnStorageNext.disabled = busy || !loaded || awaiting;
   }
   if (consent) consent.disabled = busy;
 
   $btnStorageMirror.disabled = busy || usage === null;
-  if (usage === null) $btnStorageMirror.textContent = "확인 중";
-  else if (usage.mirror_enabled) $btnStorageMirror.textContent = "끄기";
-  else $btnStorageMirror.textContent = usage.mirror > 0 ? "남은 복사본 지우기" : "켜기";
+  if (usage === null) $btnStorageMirror.textContent = t("확인 중");
+  else if (usage.mirror_enabled) $btnStorageMirror.textContent = tc("끄기", "action");
+  else $btnStorageMirror.textContent = usage.mirror > 0 ? t("남은 복사본 지우기") : t("켜기");
   for (const check of $storageList.querySelectorAll("input")) {
     check.disabled = busy || check.dataset.deletable !== "1";
   }
@@ -5240,14 +5372,14 @@ function renderStorage() {
     return box;
   };
   $storageUsage.replaceChildren(
-    item("전체", total),
-    item("파일 내용", usage.objects),
-    item("회차 목록", usage.snapshots),
-    item("latest 복사본", usage.mirror)
+    item(t("전체"), total),
+    item(t("파일 내용"), usage.objects),
+    item(t("회차 목록"), usage.snapshots),
+    item(t("latest 복사본"), usage.mirror)
   );
   $storageNotice.textContent = awaiting
-    ? "최초 확정 전에는 회차를 삭제할 수 없습니다. 정리하고 최초 확정에서 필요 없는 파일을 빼세요."
-    : "삭제할 회차를 선택하세요. 남은 회차가 함께 쓰는 데이터는 지우지 않고, 삭제한 번호는 다시 쓰지 않습니다. 최신 회차는 삭제할 수 없습니다.";
+    ? t("최초 확정 전에는 회차를 삭제할 수 없습니다. 정리하고 최초 확정에서 필요 없는 파일을 빼세요.")
+    : t("삭제할 회차를 선택하세요. 남은 회차가 함께 쓰는 데이터는 지우지 않고, 삭제한 번호는 다시 쓰지 않습니다. 최신 회차는 삭제할 수 없습니다.");
 
   const rows = snaps.map((s) => {
     const deletable = isSnapshotDeletable(s);
@@ -5262,13 +5394,13 @@ function renderStorage() {
       else selected.delete(s.id);
       updateStorage();
     });
-    const text = s.damaged ? "손상된 회차" : `${s.timestamp} · ${s.note}`;
-    row.append(check, scopeElement("strong", "", `#${s.id}`), scopeElement("span", "scope-name", text));
-    if (s.is_base) row.append(scopeElement("span", "rb-protected-tag", "기준"));
-    if (!deletable && !awaiting) row.append(scopeElement("span", "muted", "삭제 불가"));
+    const text = s.damaged ? t("손상된 회차") : `${s.timestamp} · ${noteText(s.note)}`;
+    row.append(check, scopeElement("strong", "", `#${s.id}`), skipI18n(scopeElement("span", "scope-name", text)));
+    if (s.is_base) row.append(scopeElement("span", "rb-protected-tag", t("기준")));
+    if (!deletable && !awaiting) row.append(scopeElement("span", "muted", t("삭제 불가")));
     return row;
   });
-  if (rows.length === 0) rows.push(scopeElement("div", "rb-row scope-row muted", "회차가 없습니다."));
+  if (rows.length === 0) rows.push(scopeElement("div", "rb-row scope-row muted", t("회차가 없습니다.")));
   $storageList.replaceChildren(...rows);
 }
 
@@ -5281,7 +5413,7 @@ async function loadStorage(preselect = null) {
   });
   $storageUsage.replaceChildren();
   $storageList.replaceChildren();
-  $storageNotice.textContent = "용량과 회차를 확인하는 중…";
+  $storageNotice.textContent = t("용량과 회차를 확인하는 중…");
   updateStorage();
   try {
     const [usage, snaps] = await Promise.all([
@@ -5299,7 +5431,7 @@ async function loadStorage(preselect = null) {
     renderStorage();
   } catch (e) {
     if (request !== storageState.request) return;
-    $storageNotice.textContent = `용량과 회차를 불러오지 못했습니다.\n${e}`;
+    $storageNotice.textContent = t("용량과 회차를 불러오지 못했습니다.\n{e}", { e });
   }
   updateStorage();
 }
@@ -5315,7 +5447,7 @@ async function openStorage(preselect = null, rebase = null) {
     rebase,
   });
   document.getElementById("storage-title").textContent =
-    `${info ? info.name : ""} — ${rebase ? `#${rebase}을 새 기준점으로` : "용량 관리"}`;
+    `${info ? info.name : ""} — ${rebase ? t("#{rebase}을 새 기준점으로", { rebase }) : t("용량 관리")}`;
   $storageModal.classList.remove("hidden");
   $storageModal.setAttribute("aria-hidden", "false");
   await loadStorage(preselect);
@@ -5326,7 +5458,7 @@ async function openStorage(preselect = null, rebase = null) {
   } else {
     storageState.rebase = null;
     closeStorage();
-    toast(`#${rebase} 이전에 지울 수 있는 회차가 없어 이미 기준점입니다`);
+    toast(t("#{rebase} 이전에 지울 수 있는 회차가 없어 이미 기준점입니다", { rebase }));
   }
 }
 
@@ -5340,12 +5472,10 @@ async function exportSnapshotNotes(ids) {
   try {
     const saved = await invoke("export_snapshot_notes", { projectPath: storageState.path, ids });
     if (saved) {
-      toast(`회차 메모 저장됨 · ${saved}`);
+      toast(t("회차 메모 저장됨 · {saved}", { saved }));
     }
   } catch (e) {
-    alert(`회차 메모를 저장하지 못했습니다
-
-${e}`);
+    alert(t("회차 메모를 저장하지 못했습니다\n\n{e}", { e }));
   }
 }
 
@@ -5362,60 +5492,60 @@ function renderDeletePlan(plan) {
   const parts = [];
   const line = (text, className = "") => parts.push(scopeElement("div", className, text));
   const pathList = (paths) => {
-    const more = paths.length > 200 ? `\n외 ${(paths.length - 200).toLocaleString()}개` : "";
+    const more = paths.length > 200 ? t("\n외 {v}개", { v: (paths.length - 200).toLocaleString() }) : "";
     parts.push(scopeElement("div", "scope-paths", paths.slice(0, 200).join("\n") + more));
   };
   if (storageState.rebase) {
-    line(`#${storageState.rebase}을 새 기준점으로 삼고, 그 이전 회차 ${plan.ids.length}개를 삭제합니다.`);
-    line("기준점 회차와 그 뒤의 회차는 그대로 남고, 번호도 바뀌지 않습니다.", "muted");
+    line(t("#{rebase}을 새 기준점으로 삼고, 그 이전 회차 {n}개를 삭제합니다.", { rebase: storageState.rebase, n: plan.ids.length }));
+    line(t("기준점 회차와 그 뒤의 회차는 그대로 남고, 번호도 바뀌지 않습니다."), "muted");
   }
   const memoIds = annot.path === storageState.path ? plan.ids.filter((id) => annot.snapshots[id]) : [];
   if (plan.ids.length > 0) {
     const box = scopeElement("div", "rollback-notice", "");
     box.append(scopeElement("div", "", memoIds.length > 0
-      ? `삭제하는 회차의 메모 ${memoIds.length}개와 회차 설명도 함께 사라집니다. 필요하면 먼저 파일로 저장하세요.`
-      : "삭제하는 회차의 설명도 함께 사라집니다. 필요하면 먼저 파일로 저장하세요."));
-    const save = actionButton("메모 백업 저장 (JSON)", "ghost-sm", () => exportSnapshotNotes(plan.ids));
+      ? t("삭제하는 회차의 메모 {n}개와 회차 설명도 함께 사라집니다. 필요하면 먼저 파일로 저장하세요.", { n: memoIds.length })
+      : t("삭제하는 회차의 설명도 함께 사라집니다. 필요하면 먼저 파일로 저장하세요.")));
+    const save = actionButton(t("메모 백업 저장 (JSON)"), "ghost-sm", () => exportSnapshotNotes(plan.ids));
     save.style.marginTop = "6px";
     box.append(save);
     parts.push(box);
   }
   if (plan.ids.length > 0) {
-    line(`삭제할 회차: ${plan.ids.map((id) => `#${id}`).join(", ")}`);
-    line(`삭제한 뒤의 기준 회차: #${plan.base_id}`);
+    line(t("삭제할 회차: {v}", { v: plan.ids.map((id) => `#${id}`).join(", ") }));
+    line(t("삭제한 뒤의 기준 회차: #{base_id}", { base_id: plan.base_id }));
     line(
-      "원본 파일은 지우지 않습니다. 하지만 삭제한 회차로는 다시 되돌릴 수 없습니다.",
+      t("원본 파일은 지우지 않습니다. 하지만 삭제한 회차로는 다시 되돌릴 수 없습니다."),
       "rollback-notice"
     );
   } else {
-    line("회차는 삭제하지 않고, 어떤 회차에서도 쓰지 않는 데이터만 지웁니다.");
+    line(t("회차는 삭제하지 않고, 어떤 회차에서도 쓰지 않는 데이터만 지웁니다."));
   }
-  line(`확보할 용량: ${formatBytes(plan.freed_bytes)}`);
+  line(t("확보할 용량: {size}", { size: formatBytes(plan.freed_bytes) }));
   if (plan.blocked_by.length > 0) {
     const ids = plan.blocked_by.map((id) => `#${id}`).join(", ");
     line(
-      `손상된 회차(${ids})가 어떤 데이터를 쓰는지 알 수 없어, 이번에는 파일 내용을 지우지 않습니다. 손상된 회차도 함께 삭제해야 용량을 확보할 수 있습니다.`,
+      t("손상된 회차({ids})가 어떤 데이터를 쓰는지 알 수 없어, 이번에는 파일 내용을 지우지 않습니다. 손상된 회차도 함께 삭제해야 용량을 확보할 수 있습니다.", { ids }),
       "rollback-notice notice-danger"
     );
   }
   if (plan.lost_undo_steps > 0) {
-    line(`삭제하는 회차가 필요한 되돌리기·다시하기 기록 ${plan.lost_undo_steps}개도 쓸 수 없게 됩니다.`);
+    line(t("삭제하는 회차가 필요한 되돌리기·다시하기 기록 {lost_undo_steps}개도 쓸 수 없게 됩니다.", { lost_undo_steps: plan.lost_undo_steps }));
   }
   if (plan.lost_files.length > 0) {
     line(
-      `남는 회차와 원본에 없는 파일 ${plan.lost_files.length.toLocaleString()}개: 삭제하면 되살릴 수 없습니다.`,
+      t("남는 회차와 원본에 없는 파일 {n}개: 삭제하면 되살릴 수 없습니다.", { n: plan.lost_files.length.toLocaleString() }),
       "scope-missing"
     );
     pathList(plan.lost_files);
     const markedLost = annot.path === storageState.path ? plan.lost_files.filter((p) => isMarked(p)) : [];
     if (markedLost.length > 0) {
-      line(`이 중 중요 표시된 파일 ${markedLost.length.toLocaleString()}개도 되살릴 수 없게 됩니다.`, "rollback-notice notice-danger");
+      line(t("이 중 중요 표시된 파일 {n}개도 되살릴 수 없게 됩니다.", { n: markedLost.length.toLocaleString() }), "rollback-notice notice-danger");
       pathList(markedLost);
     }
   }
   if (plan.damaged.length > 0) {
     line(
-      `최신 회차 #${plan.latest_id}에서 데이터가 손상된 파일 ${plan.damaged.length.toLocaleString()}개: 이전 회차에 정상인 다른 내용이 있다면 먼저 되살리세요.`,
+      t("최신 회차 #{latest_id}에서 데이터가 손상된 파일 {n}개: 이전 회차에 정상인 다른 내용이 있다면 먼저 되살리세요.", { latest_id: plan.latest_id, n: plan.damaged.length.toLocaleString() }),
       "scope-missing"
     );
     pathList(plan.damaged);
@@ -5427,7 +5557,7 @@ function renderDeletePlan(plan) {
     consent.type = "checkbox";
     consent.id = "storage-consent";
     consent.addEventListener("change", updateStorage);
-    label.append(consent, " 위 파일을 모두 확인했으며, 그래도 진행합니다.");
+    label.append(consent, t(" 위 파일을 모두 확인했으며, 그래도 진행합니다."));
     parts.push(label);
     storageState.consent = consent;
   }
@@ -5450,15 +5580,15 @@ async function submitStorage() {
     const acceptLoss = Boolean(consent && consent.checked);
     const out = await invoke("delete_snapshots", { projectPath, plan, acceptLoss });
     if (out.warnings.length > 0) {
-      alert(`일부를 지우지 못했습니다. 남은 회차의 데이터는 지우지 않았습니다.\n\n${out.warnings.join("\n")}`);
+      alert(t("일부를 지우지 못했습니다. 남은 회차의 데이터는 지우지 않았습니다.\n\n{v}", { v: out.warnings.join("\n") }));
     } else {
       toast(storageState.rebase
-        ? `#${storageState.rebase}이 새 기준점입니다 · 이전 회차 ${out.deleted.length}개 삭제 · ${formatBytes(out.freed_bytes)} 확보`
-        : `회차 ${out.deleted.length}개 삭제 · ${formatBytes(out.freed_bytes)} 확보`);
+        ? t("#{rebase}이 새 기준점입니다 · 이전 회차 {n}개 삭제 · {size} 확보", { rebase: storageState.rebase, n: out.deleted.length, size: formatBytes(out.freed_bytes) })
+        : t("회차 {n}개 삭제 · {size} 확보", { n: out.deleted.length, size: formatBytes(out.freed_bytes) }));
       storageState.rebase = null;
     }
   } catch (e) {
-    alert(`${plan ? "삭제" : "확인"} 실패\n\n${e}`);
+    alert(plan ? t("삭제 실패\n\n{e}", { e }) : t("확인 실패\n\n{e}", { e }));
     if (!plan) return;
   } finally {
     storageState.busy = false;
@@ -5475,17 +5605,17 @@ async function toggleMirror() {
   if (busy || usage === null) return;
   const enabled = !usage.mirror_enabled && usage.mirror === 0;
   const message = enabled
-    ? "최신 회차의 파일을 탐색기에서 볼 수 있게 복사합니다. 원본과 비슷한 용량을 더 사용합니다. 계속할까요?"
-    : `latest 폴더를 모두 지웁니다 (${formatBytes(usage.mirror)}). 이 폴더에 직접 넣은 파일도 함께 지워집니다.\n` +
-      "지우기 전에 최신 회차의 백업 데이터를 검사하며, 회차는 지우지 않습니다. 계속할까요?";
+    ? t("최신 회차의 파일을 탐색기에서 볼 수 있게 복사합니다. 원본과 비슷한 용량을 더 사용합니다. 계속할까요?")
+    : t("latest 폴더를 모두 지웁니다 ({size}). 이 폴더에 직접 넣은 파일도 함께 지워집니다.\n", { size: formatBytes(usage.mirror) }) +
+      t("지우기 전에 최신 회차의 백업 데이터를 검사하며, 회차는 지우지 않습니다. 계속할까요?");
   if (!confirm(message)) return;
   storageState.busy = true;
   updateStorage();
   try {
     const freed = await invoke("set_mirror_enabled", { projectPath, enabled });
-    toast(enabled ? "latest 복사본 켜짐" : `latest 복사본 꺼짐 · ${formatBytes(freed)} 확보`);
+    toast(enabled ? t("latest 복사본 켜짐") : t("latest 복사본 꺼짐 · {size} 확보", { size: formatBytes(freed) }));
   } catch (e) {
-    alert(`latest 설정 변경 실패\n\n${e}`);
+    alert(t("latest 설정 변경 실패\n\n{e}", { e }));
   } finally {
     storageState.busy = false;
   }
@@ -5538,7 +5668,7 @@ async function checkMissingStore(force = false) {
   try {
     missing = await invoke("get_missing_store");
   } catch (e) {
-    if (force) toast(`보관소 확인 실패: ${e}`, true);
+    if (force) toast(t("보관소 확인 실패: {e}", { e }), true);
     return false;
   }
   // 보관소를 옮기는 중이면 상태를 알 수 없다.
@@ -5549,7 +5679,7 @@ async function checkMissingStore(force = false) {
   storeState.missing = missing;
   if (key === "") {
     if (storeState.open && storeState.view !== "reconnect") closeStore();
-    if (force && !changed) toast("보관소가 정상으로 연결되어 있습니다");
+    if (force && !changed) toast(t("보관소가 정상으로 연결되어 있습니다"));
   } else if (changed || force) {
     showStore("choose");
   }
@@ -5598,72 +5728,72 @@ function renderStore() {
 
   if (view === "choose") {
     $storeTitle.textContent = missing.central_missing
-      ? "중앙 보관소를 찾을 수 없습니다"
-      : "보관소에서 프로젝트를 찾을 수 없습니다";
+      ? t("중앙 보관소를 찾을 수 없습니다")
+      : t("보관소에서 프로젝트를 찾을 수 없습니다");
     line(
-      "보관소를 새로 만들거나 바꾸지 않았습니다. 다시 연결할 때까지 아래 프로젝트의 자동 백업은 중지됩니다.",
+      t("보관소를 새로 만들거나 바꾸지 않았습니다. 다시 연결할 때까지 아래 프로젝트의 자동 백업은 중지됩니다."),
       "rollback-notice"
     );
-    if (missing.central_root) line(`지정된 위치: ${storePath(missing.central_root)}`);
+    if (missing.central_root) line(t("지정된 위치: {central_root}", { central_root: storePath(missing.central_root) }));
     if (missing.projects.length > 0) {
-      line(`연결이 끊긴 프로젝트 ${missing.projects.length}개`);
+      line(t("연결이 끊긴 프로젝트 {n}개", { n: missing.projects.length }));
       pathList(missing.projects);
     }
-    line("보관소를 옮겼거나 드라이브 문자가 바뀌었다면 '보관소 위치 선택'을 누르세요. 기존 이력을 이어서 사용합니다.");
-    line("외장하드나 NAS가 분리됐다면 다시 연결한 뒤 '다시 확인'을 누르세요.");
+    line(t("보관소를 옮겼거나 드라이브 문자가 바뀌었다면 '보관소 위치 선택'을 누르세요. 기존 이력을 이어서 사용합니다."));
+    line(t("외장하드나 NAS가 분리됐다면 다시 연결한 뒤 '다시 확인'을 누르세요."));
   } else if (view === "reconnect") {
-    $storeTitle.textContent = "기존 이력에 연결";
-    line(`선택한 보관소: ${storePath(plan.root)}`);
+    $storeTitle.textContent = t("기존 이력에 연결");
+    line(t("선택한 보관소: {root}", { root: storePath(plan.root) }));
     let missingData = 0;
     for (const item of plan.projects) {
       missingData += item.missing_data;
       const box = scopeElement("div", "central-row", "");
       const meta = scopeElement("div", "central-row-meta", "");
       const latest = item.latest
-        ? `회차 ${item.snapshots}개 · 마지막 #${item.latest[0]} (${item.latest[1]})`
-        : `회차 ${item.snapshots}개 · 정상인 회차 없음`;
+        ? t("회차 {snapshots}개 · 마지막 #{v} ({v2})", { snapshots: item.snapshots, v: item.latest[0], v2: item.latest[1] })
+        : t("회차 {snapshots}개 · 정상인 회차 없음", { snapshots: item.snapshots });
       meta.append(
         scopeElement("div", "central-row-name", storePath(item.project)),
         scopeElement("div", "muted", latest)
       );
       if (item.missing_data > 0) {
         const count = item.missing_data.toLocaleString();
-        meta.append(scopeElement("div", "scope-missing", `마지막 회차의 데이터 ${count}개가 없습니다.`));
+        meta.append(scopeElement("div", "scope-missing", t("마지막 회차의 데이터 {count}개가 없습니다.", { count })));
       }
       box.append(meta);
       parts.push(box);
     }
     if (plan.projects.length > 0) {
-      line("마지막 회차가 예상보다 오래됐다면 예전에 복사해둔 보관소일 수 있으니 연결하지 마세요.", "rollback-notice");
+      line(t("마지막 회차가 예상보다 오래됐다면 예전에 복사해둔 보관소일 수 있으니 연결하지 마세요."), "rollback-notice");
     } else {
-      line("연결할 프로젝트는 없으며, 앱의 보관소 위치만 바꿉니다.");
+      line(t("연결할 프로젝트는 없으며, 앱의 보관소 위치만 바꿉니다."));
     }
     if (plan.unresolved.length > 0) {
-      line("이 보관소에 이력이 없어 연결하지 않는 프로젝트", "scope-missing");
+      line(t("이 보관소에 이력이 없어 연결하지 않는 프로젝트"), "scope-missing");
       pathList(plan.unresolved);
     }
-    line("보관소의 데이터는 옮기거나 지우지 않습니다. 연결하면 자동 백업을 다시 시작하고 그동안 바뀐 파일을 확인합니다. 최초 확정 전인 프로젝트는 확정한 뒤부터 저장합니다.");
+    line(t("보관소의 데이터는 옮기거나 지우지 않습니다. 연결하면 자동 백업을 다시 시작하고 그동안 바뀐 파일을 확인합니다. 최초 확정 전인 프로젝트는 확정한 뒤부터 저장합니다."));
     if (missingData > 0) {
-      line("보관소 복사가 덜 끝났을 수 있습니다. 먼저 원래 보관소를 찾아 다시 복사하세요. 원본에 없는 파일은 되살릴 수 없을 수 있습니다.", "rollback-notice notice-danger");
-      parts.push(storeConsent("데이터 일부가 없는 것을 확인했으며, 그래도 연결합니다."));
+      line(t("보관소 복사가 덜 끝났을 수 있습니다. 먼저 원래 보관소를 찾아 다시 복사하세요. 원본에 없는 파일은 되살릴 수 없을 수 있습니다."), "rollback-notice notice-danger");
+      parts.push(storeConsent(t("데이터 일부가 없는 것을 확인했으며, 그래도 연결합니다.")));
     }
   } else {
-    $storeTitle.textContent = "새로 시작";
+    $storeTitle.textContent = t("새로 시작");
     line(
-      "기존 이력에 연결하지 않고 #1부터 다시 시작합니다. 기존 보관소를 나중에 찾아도 이 이력과 합칠 수 없습니다.",
+      t("기존 이력에 연결하지 않고 #1부터 다시 시작합니다. 기존 보관소를 나중에 찾아도 이 이력과 합칠 수 없습니다."),
       "rollback-notice notice-danger"
     );
     if (missing.projects.length > 0) {
-      line(`새로 시작할 프로젝트 ${missing.projects.length}개`);
+      line(t("새로 시작할 프로젝트 {n}개", { n: missing.projects.length }));
       pathList(missing.projects);
-      line("현재 폴더를 새 첫 스냅샷으로 저장합니다. 원본 파일은 바꾸지 않으며, 기존 설정을 읽을 수 없으면 최초 확정 전 상태로 시작합니다.");
+      line(t("현재 폴더를 새 첫 스냅샷으로 저장합니다. 원본 파일은 바꾸지 않으며, 기존 설정을 읽을 수 없으면 최초 확정 전 상태로 시작합니다."));
     }
     if (missing.central_missing) {
-      line(freshPath ? `새 보관소 폴더: ${storePath(freshPath)}` : "새 보관소로 쓸 폴더를 선택하세요.");
+      line(freshPath ? t("새 보관소 폴더: {freshPath}", { freshPath: storePath(freshPath) }) : t("새 보관소로 쓸 폴더를 선택하세요."));
     } else {
-      line(`현재 보관소를 사용합니다: ${storePath(missing.central_root || "")}`);
+      line(t("현재 보관소를 사용합니다: {v}", { v: storePath(missing.central_root || "") }));
     }
-    parts.push(storeConsent("기존 이력에 연결하지 않고 새로 시작합니다."));
+    parts.push(storeConsent(t("기존 이력에 연결하지 않고 새로 시작합니다.")));
   }
   $storeBody.replaceChildren(...parts);
   updateStoreButtons();
@@ -5679,18 +5809,18 @@ function updateStoreButtons() {
   const { view, busy, consent, missing } = storeState;
   const choose = view === "choose";
   const needsFolder = view === "fresh" && missing.central_missing;
-  $btnStoreLater.textContent = choose ? "나중에" : "이전";
+  $btnStoreLater.textContent = choose ? t("나중에") : t("이전");
   $btnStoreFresh.classList.toggle("hidden", !choose);
   $btnStoreRecheck.classList.toggle("hidden", !choose);
   $btnStorePick.classList.toggle("hidden", view === "fresh" && !needsFolder);
   $btnStorePick.className = `${choose ? "primary" : "ghost-sm"}${view === "fresh" && !needsFolder ? " hidden" : ""}`;
   $btnStorePick.textContent = {
-    choose: "보관소 위치 선택",
-    reconnect: "다른 위치 선택",
-    fresh: "새 보관소 폴더 선택",
+    choose: t("보관소 위치 선택"),
+    reconnect: t("다른 위치 선택"),
+    fresh: t("새 보관소 폴더 선택"),
   }[view];
   $btnStoreNext.className = `${view === "fresh" ? "danger" : "primary"}${choose ? " hidden" : ""}`;
-  $btnStoreNext.textContent = view === "fresh" ? "새로 시작" : "기존 이력에 연결";
+  $btnStoreNext.textContent = view === "fresh" ? t("새로 시작") : t("기존 이력에 연결");
   $btnStoreNext.disabled =
     busy || (consent !== null && !consent.checked) || (view === "fresh" && !isFreshReady());
   for (const button of [$btnStoreLater, $btnStoreFresh, $btnStoreRecheck, $btnStorePick]) {
@@ -5709,7 +5839,7 @@ async function pickStore() {
     const path = await invoke("pick_central_folder");
     if (path) plan = await invoke("preview_reconnect", { path });
   } catch (e) {
-    alert(`선택한 폴더를 사용할 수 없습니다.\n\n${e}`);
+    alert(t("선택한 폴더를 사용할 수 없습니다.\n\n{e}", { e }));
   }
   storeState.busy = false;
   updateStoreButtons();
@@ -5717,7 +5847,7 @@ async function pickStore() {
 
   const nothingMissing = plan.projects.length === 0 && plan.unresolved.length === 0;
   if (plan.projects.length > 0) {
-    if (fresh) alert("선택한 폴더에서 기존 이력을 찾았습니다. 새로 시작하지 않고 이어서 사용할 수 있습니다.");
+    if (fresh) alert(t("선택한 폴더에서 기존 이력을 찾았습니다. 새로 시작하지 않고 이어서 사용할 수 있습니다."));
     showReconnect(plan);
   } else if (fresh) {
     storeState.freshPath = plan.root;
@@ -5726,8 +5856,8 @@ async function pickStore() {
     showReconnect(plan);
   } else {
     alert(
-      "선택한 폴더에서 이 프로젝트들의 이력을 찾지 못했습니다.\n" +
-        "안에 central.json 파일과 projects 폴더가 있는 보관소 폴더를 선택하세요. 아무것도 바꾸지 않았습니다."
+      t("선택한 폴더에서 이 프로젝트들의 이력을 찾지 못했습니다.\n") +
+        t("안에 central.json 파일과 projects 폴더가 있는 보관소 폴더를 선택하세요. 아무것도 바꾸지 않았습니다.")
     );
   }
 }
@@ -5743,18 +5873,18 @@ async function submitStore() {
   try {
     if (view === "reconnect") {
       const count = await invoke("reconnect_store", { plan, acceptMissing: accepted });
-      toast(count > 0 ? `기존 이력에 연결됨 (${count}개)` : "보관소 위치 변경됨");
+      toast(count > 0 ? t("기존 이력에 연결됨 ({count}개)", { count }) : t("보관소 위치 변경됨"));
     } else {
       const out = await invoke("start_fresh_store", { path: freshPath });
       if (out.failed.length > 0) {
-        alert(`새로 시작하지 못한 프로젝트가 있습니다.\n\n${out.failed.join("\n")}`);
+        alert(t("새로 시작하지 못한 프로젝트가 있습니다.\n\n{v}", { v: out.failed.join("\n") }));
       } else {
-        toast(`새로 시작됨 (${out.processed}개)`);
+        toast(t("새로 시작됨 ({processed}개)", { processed: out.processed }));
       }
     }
     done = true;
   } catch (e) {
-    alert(`${view === "reconnect" ? "연결" : "새로 시작"} 실패\n\n${e}`);
+    alert(view === "reconnect" ? t("연결 실패\n\n{e}", { e }) : t("새로 시작 실패\n\n{e}", { e }));
   }
   storeState.busy = false;
   if (done) closeStore();
@@ -5768,8 +5898,8 @@ async function submitStore() {
 async function recheckStore() {
   if (storeState.busy) return;
   if (await checkMissingStore()) await refreshProjects();
-  if (storeState.open) toast("아직 보관소를 찾을 수 없습니다", true);
-  else toast("보관소를 다시 찾았습니다. 자동 백업은 곧 다시 시작됩니다");
+  if (storeState.open) toast(t("아직 보관소를 찾을 수 없습니다"), true);
+  else toast(t("보관소를 다시 찾았습니다. 자동 백업은 곧 다시 시작됩니다"));
 }
 
 $btnStoreLater.addEventListener("click", () => {
@@ -5796,8 +5926,8 @@ const $backupStatus = document.getElementById("backup-status");
 const $backupHistory = document.getElementById("backup-history");
 const $btnBackupNow = document.getElementById("btn-backup-now");
 const $btnBackupCancel = document.getElementById("btn-backup-cancel");
-const BACKUP_MODES = { replace: "기존 사본 교체", incremental: "이어서 저장", dated: "날짜별 새 폴더" };
-const BACKUP_TRIGGERS = { schedule: "일정", "catch-up": "놓친 일정", manual: "지금 백업" };
+const BACKUP_MODES = { replace: t("기존 사본 교체"), incremental: t("이어서 저장"), dated: t("날짜별 새 폴더") };
+const BACKUP_TRIGGERS = { schedule: tc("일정", "trigger"), "catch-up": t("놓친 일정"), manual: t("지금 백업") };
 const backupState = { view: null, dirty: false };
 
 $backupDays.replaceChildren(
@@ -5860,26 +5990,26 @@ function renderBackupStatus(view) {
   const line = (text, className = "") => lines.push(scopeElement("div", className, text));
   const last = view.history[0];
   const success = view.history.find((r) => r.ok);
-  if (view.running) line("보관소 백업 중입니다. 진행 상황은 작업 표시에서 볼 수 있습니다.");
-  line(`마지막 성공: ${success ? new Date(success.finished).toLocaleString() : "없음"}`);
-  line(`다음 예정: ${view.next_run || "없음"}`);
+  if (view.running) line(t("보관소 백업 중입니다. 진행 상황은 작업 표시에서 볼 수 있습니다."));
+  line(t("마지막 성공: {v}", { v: success ? new Date(success.finished).toLocaleString(DATE_LOCALE) : t("없음") }));
+  line(t("다음 예정: {v}", { v: view.next_run || t("없음") }));
   if (last && !last.ok && !view.running) {
-    line(`마지막 백업 실패 (${new Date(last.finished).toLocaleString()}): ${last.error}`, "scope-missing");
+    line(t("마지막 백업 실패 ({v}): {error}", { v: new Date(last.finished).toLocaleString(DATE_LOCALE), error: last.error }), "scope-missing");
   }
   $backupStatus.replaceChildren(...lines);
 
   const rows = view.history.slice(0, 10).map((r) => {
-    const when = new Date(r.started).toLocaleString();
+    const when = new Date(r.started).toLocaleString(DATE_LOCALE);
     const text = r.ok
-      ? `성공 · 새로 복사 ${r.copied_files.toLocaleString()}개 ${formatBytes(r.copied_bytes)} / 전체 ${r.total_files.toLocaleString()}개`
-      : `실패 · ${(r.error || "").split("\n")[0]}`;
+      ? t("성공 · 새로 복사 {copied_files}개 {size} / 전체 {total_files}개", { copied_files: r.copied_files.toLocaleString(), size: formatBytes(r.copied_bytes), total_files: r.total_files.toLocaleString() })
+      : t("실패 · {v}", { v: (r.error || "").split("\n")[0] });
     const row = scopeElement("div", r.ok ? "" : "scope-missing", `${when} [${BACKUP_TRIGGERS[r.trigger] || r.trigger} · ${BACKUP_MODES[r.mode]}] ${text}`);
     if (!r.ok) row.title = r.error || "";
     return row;
   });
   $backupHistory.replaceChildren(...rows);
 
-  $btnBackupNow.textContent = last && !last.ok ? "재시도" : "지금 백업";
+  $btnBackupNow.textContent = last && !last.ok ? t("재시도") : t("지금 백업");
   $btnBackupNow.disabled = view.running;
   $btnBackupCancel.classList.toggle("hidden", !view.running);
 }
@@ -5893,7 +6023,7 @@ async function refreshStoreBackup(fill = false) {
     renderBackupStatus(view);
     return view;
   } catch (e) {
-    $backupStatus.replaceChildren(scopeElement("div", "scope-missing", `보관소 백업 설정을 읽지 못했습니다: ${e}`));
+    $backupStatus.replaceChildren(scopeElement("div", "scope-missing", t("보관소 백업 설정을 읽지 못했습니다: {e}", { e })));
     return null;
   }
 }
@@ -5902,11 +6032,11 @@ async function saveStoreBackup() {
   try {
     const saved = await invoke("save_store_backup", { settings: readBackupForm() });
     fillBackupForm(saved);
-    toast("보관소 백업 설정 저장됨");
+    toast(t("보관소 백업 설정 저장됨"));
     await refreshStoreBackup();
     return true;
   } catch (e) {
-    alert(`보관소 백업 설정을 저장하지 못했습니다.\n\n${e}`);
+    alert(t("보관소 백업 설정을 저장하지 못했습니다.\n\n{e}", { e }));
     return false;
   }
 }
@@ -5930,20 +6060,20 @@ $btnBackupNow.addEventListener("click", async () => {
   try {
     await invoke("run_store_backup_now");
   } catch (e) {
-    alert(`보관소 백업을 시작하지 못했습니다.\n\n${e}`);
+    alert(t("보관소 백업을 시작하지 못했습니다.\n\n{e}", { e }));
   }
   await refreshStoreBackup();
 });
 $btnBackupCancel.addEventListener("click", async () => {
   await invoke("cancel_store_backup");
-  toast("복사 중인 파일까지 끝내고 멈춥니다");
+  toast(t("복사 중인 파일까지 끝내고 멈춥니다"));
 });
 document.getElementById("btn-backup-log").addEventListener("click", async () => {
   const path = backupState.view && backupState.view.log_path;
   try {
     await invoke("open_in_explorer", { path });
   } catch (_) {
-    toast("아직 기록된 로그가 없습니다", true);
+    toast(t("아직 기록된 로그가 없습니다"), true);
   }
 });
 
@@ -5951,11 +6081,11 @@ listen("store-backup-changed", async (evt) => {
   await refreshStoreBackup();
   const event = evt.payload || {};
   if (event.kind === "finished") {
-    if (event.ok) toast("보관소 백업 완료");
-    else toast(`보관소 백업 실패 · 설정에서 재시도할 수 있습니다${event.error ? ` (${event.error})` : ""}`, true);
+    if (event.ok) toast(t("보관소 백업 완료"));
+    else toast(event.error ? t("보관소 백업 실패 · 설정에서 재시도할 수 있습니다 ({error})", { error: event.error }) : t("보관소 백업 실패 · 설정에서 재시도할 수 있습니다"), true);
   } else if (event.kind === "blocked" && !event.scheduled) {
     // 일정에 따른 백업은 막히면 조용히 다시 시도한다. 직접 누른 경우만 알린다.
-    toast(`보관소 백업을 시작하지 못했습니다: ${event.message}`, true);
+    toast(t("보관소 백업을 시작하지 못했습니다: {message}", { message: event.message }), true);
   }
 });
 
@@ -5964,7 +6094,7 @@ async function notifyRecoveredFiles() {
     const files = await invoke("get_recovered_files");
     if (files.length > 0) {
       alert(
-        "아래 설정 파일이 손상돼 마지막으로 저장한 사본으로 읽었습니다. 최근 변경 일부가 빠졌을 수 있으니 확인하세요.\n\n" +
+        t("아래 설정 파일이 손상돼 마지막으로 저장한 사본으로 읽었습니다. 최근 변경 일부가 빠졌을 수 있으니 확인하세요.\n\n") +
           files.map((f) => displayPath(f)).join("\n")
       );
     }
@@ -5980,7 +6110,7 @@ async function notifyMirrorWarning(path) {
     const warning = await invoke("get_mirror_warning", { projectPath: path });
     if (warning && state.selectedPath === path) {
       mirrorWarned.add(path);
-      toast(`탐색기용 latest 복사본을 갱신하지 못했습니다: ${warning}`, true);
+      toast(t("탐색기용 latest 복사본을 갱신하지 못했습니다: {warning}", { warning }), true);
     }
   } catch (_) {}
 }
@@ -5990,7 +6120,7 @@ async function notifyBackupFailure() {
   const view = await refreshStoreBackup(true);
   const last = view && view.history[0];
   if (last && !last.ok && !view.running) {
-    toast(`보관소 백업 실패 (${new Date(last.finished).toLocaleString()}) · 설정에서 재시도할 수 있습니다`, true);
+    toast(t("보관소 백업 실패 ({v}) · 설정에서 재시도할 수 있습니다", { v: new Date(last.finished).toLocaleString(DATE_LOCALE) }), true);
   }
 }
 
@@ -6041,7 +6171,7 @@ async function loadAnnotations(force = false) {
     annot.snapshots = data.snapshots;
     annot.author = data.author;
   } catch (e) {
-    if (request === annot.request) toast(`메모를 불러오지 못했습니다: ${e}`, true);
+    if (request === annot.request) toast(t("메모를 불러오지 못했습니다: {e}", { e }), true);
     return;
   }
   rerenderAnnotations();
@@ -6093,43 +6223,43 @@ function guardState(path, isFolder) {
 
 // 이름만 보고 붙이는 추천 표시. 확실한 것만 넣고, 판단은 사용자가 한다.
 const SUGGEST_FOLDERS = {
-  node_modules: ["빌드 산출물", "npm 으로 다시 받을 수 있음 · 빼도 됨", "skip"],
-  bower_components: ["외부 패키지", "다시 받을 수 있음 · 빼도 됨", "skip"],
-  ".venv": ["파이썬 가상환경", "다시 만들 수 있음 · 빼도 됨", "skip"],
-  venv: ["파이썬 가상환경", "다시 만들 수 있음 · 빼도 됨", "skip"],
-  __pycache__: ["캐시", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  ".pytest_cache": ["캐시", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  ".gradle": ["빌드 캐시", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  ".next": ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  ".nuxt": ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  ".angular": ["빌드 캐시", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  ".vs": ["편집기 설정", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  ".idea": ["편집기 설정", "개인 설정 · 빼도 됨", "skip"],
-  target: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  build: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  dist: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  out: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  bin: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  obj: ["빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  coverage: ["테스트 결과", "다시 만들 수 있음 · 빼도 됨", "skip"],
-  logs: ["로그", "보통 빼도 됨", "skip"],
-  tmp: ["임시 폴더", "보통 빼도 됨", "skip"],
-  temp: ["임시 폴더", "보통 빼도 됨", "skip"],
-  ".git": ["git 기록", "빼면 git 기록은 백업되지 않음 · 빼지 마세요", "keep"],
+  node_modules: [t("빌드 산출물"), t("npm 으로 다시 받을 수 있음 · 빼도 됨"), "skip"],
+  bower_components: [t("외부 패키지"), t("다시 받을 수 있음 · 빼도 됨"), "skip"],
+  ".venv": [t("파이썬 가상환경"), t("다시 만들 수 있음 · 빼도 됨"), "skip"],
+  venv: [t("파이썬 가상환경"), t("다시 만들 수 있음 · 빼도 됨"), "skip"],
+  __pycache__: [t("캐시"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  ".pytest_cache": [t("캐시"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  ".gradle": [t("빌드 캐시"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  ".next": [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  ".nuxt": [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  ".angular": [t("빌드 캐시"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  ".vs": [t("편집기 설정"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  ".idea": [t("편집기 설정"), t("개인 설정 · 빼도 됨"), "skip"],
+  target: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  build: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  dist: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  out: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  bin: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  obj: [t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  coverage: [t("테스트 결과"), t("다시 만들 수 있음 · 빼도 됨"), "skip"],
+  logs: [t("로그"), t("보통 빼도 됨"), "skip"],
+  tmp: [t("임시 폴더"), t("보통 빼도 됨"), "skip"],
+  temp: [t("임시 폴더"), t("보통 빼도 됨"), "skip"],
+  ".git": [t("git 기록"), t("빼면 git 기록은 백업되지 않음 · 빼지 마세요"), "keep"],
 };
 
 const SUGGEST_FILES = [
-  [/\.(log)$/i, "로그", "보통 빼도 됨", "skip"],
-  [/\.(tmp|temp|swp)$/i, "임시 파일", "빼도 됨", "skip"],
-  [/^~\$/, "오피스 임시 파일", "빼도 됨", "skip"],
-  [/^(thumbs\.db|desktop\.ini|\.ds_store)$/i, "시스템 파일", "빼도 됨", "skip"],
-  [/\.(pdb|obj|o|class|pyc)$/i, "빌드 산출물", "다시 빌드하면 생김 · 빼도 됨", "skip"],
-  [/\.(msi|iso)$/i, "설치 파일", "다시 받을 수 있으면 빼도 됨", "skip"],
-  [/\.tsbuildinfo$/i, "빌드 캐시", "자동으로 다시 생김 · 빼도 됨", "skip"],
-  [/^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|cargo\.lock|poetry\.lock)$/i, "패키지 버전 고정", "같은 버전으로 다시 받는 데 필요 · 빼지 마세요", "keep"],
-  [/^\.env(\..+)?$/i, "설정·비밀 정보", "다시 만들기 어려움 · 빼지 마세요", "keep"],
-  [/\.(sql|dump|bak|mdb|accdb|sqlite|db)$/i, "DB 자료", "다시 만들기 어려움 · 빼지 마세요", "keep"],
-  [/\.(pem|key|pfx|p12|jks)$/i, "인증서·키", "다시 받기 어려움 · 빼지 마세요", "keep"],
+  [/\.(log)$/i, t("로그"), t("보통 빼도 됨"), "skip"],
+  [/\.(tmp|temp|swp)$/i, t("임시 파일"), t("빼도 됨"), "skip"],
+  [/^~\$/, t("오피스 임시 파일"), t("빼도 됨"), "skip"],
+  [/^(thumbs\.db|desktop\.ini|\.ds_store)$/i, t("시스템 파일"), t("빼도 됨"), "skip"],
+  [/\.(pdb|obj|o|class|pyc)$/i, t("빌드 산출물"), t("다시 빌드하면 생김 · 빼도 됨"), "skip"],
+  [/\.(msi|iso)$/i, t("설치 파일"), t("다시 받을 수 있으면 빼도 됨"), "skip"],
+  [/\.tsbuildinfo$/i, t("빌드 캐시"), t("자동으로 다시 생김 · 빼도 됨"), "skip"],
+  [/^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|cargo\.lock|poetry\.lock)$/i, t("패키지 버전 고정"), t("같은 버전으로 다시 받는 데 필요 · 빼지 마세요"), "keep"],
+  [/^\.env(\..+)?$/i, t("설정·비밀 정보"), t("다시 만들기 어려움 · 빼지 마세요"), "keep"],
+  [/\.(sql|dump|bak|mdb|accdb|sqlite|db)$/i, t("DB 자료"), t("다시 만들기 어려움 · 빼지 마세요"), "keep"],
+  [/\.(pem|key|pfx|p12|jks)$/i, t("인증서·키"), t("다시 받기 어려움 · 빼지 마세요"), "keep"],
 ];
 
 /** { label, detail, tone, folder } 또는 null. folder 는 추천 대상 폴더(파일이면 null). */
@@ -6142,7 +6272,7 @@ function suggestionFor(path, isFolder) {
   }
   if (!isFolder && parts.length > 0) {
     const name = parts[parts.length - 1];
-    if (name === NOTES_FILE) return { label: "메모", detail: "FolderSVN 공유 메모 · 빼지 마세요", tone: "keep", folder: null };
+    if (name === NOTES_FILE) return { label: t("메모"), detail: t("FolderSVN 공유 메모 · 빼지 마세요"), tone: "keep", folder: null };
     for (const [pattern, label, detail, tone] of SUGGEST_FILES) {
       if (pattern.test(name)) return { label, detail, tone, folder: null };
     }
@@ -6151,7 +6281,7 @@ function suggestionFor(path, isFolder) {
 }
 
 function suggestionChip(suggestion) {
-  const chip = scopeElement("span", `suggest-chip suggest-${suggestion.tone}`, `${suggestion.label} · ${suggestion.tone === "skip" ? "빼도 됨" : "빼지 마세요"}`);
+  const chip = scopeElement("span", `suggest-chip suggest-${suggestion.tone}`, `${suggestion.label} · ${suggestion.tone === "skip" ? t("빼도 됨") : t("빼지 마세요")}`);
   chip.title = suggestion.folder ? `${suggestion.folder}: ${suggestion.detail}` : suggestion.detail;
   return chip;
 }
@@ -6163,7 +6293,7 @@ function annotationBadges(path, isFolder) {
   if (mark) {
     const star = scopeElement("span", `annot-badge annot-star${mark === "folder" ? " inherited" : ""}`, "");
     star.innerHTML = ANNOT_ICONS.star;
-    star.title = mark === "self" ? "중요 표시" : `상위 폴더에 중요 표시: ${coveringFolder(annot.marks, path)}`;
+    star.title = mark === "self" ? t("중요 표시") : t("상위 폴더에 중요 표시: {v}", { v: coveringFolder(annot.marks, path) });
     badges.push(star);
   }
   const notes = notesOf(path, isFolder);
@@ -6171,7 +6301,7 @@ function annotationBadges(path, isFolder) {
     const badge = scopeElement("button", "annot-badge annot-note", "");
     badge.type = "button";
     badge.innerHTML = ANNOT_ICONS.note;
-    badge.title = notes.map((n) => `[${n.shared ? "공유" : "개인"}] ${n.text}`).join("\n\n");
+    badge.title = notes.map((n) => `[${n.shared ? t("공유") : t("개인")}] ${n.text}`).join("\n\n");
     badge.addEventListener("click", (e) => {
       e.stopPropagation();
       openNoteModal({ kind: "item", path, isFolder });
@@ -6244,13 +6374,13 @@ function openMenu(x, y, items) {
 /** 메뉴 안의 색 한 줄. 누르면 바로 바꾼다. */
 function colorSwatchRow(item) {
   const row = scopeElement("div", "ctx-swatch-row", "");
-  row.append(scopeElement("span", "ctx-swatch-label", "색"));
+  row.append(scopeElement("span", "ctx-swatch-label", t("색")));
   for (const [color, label] of item.swatches) {
     const swatch = document.createElement("button");
     swatch.type = "button";
     swatch.className = `ctx-swatch-pick${item.current === color ? " current" : ""}`;
     swatch.style.background = color;
-    swatch.title = item.current === color ? `${label} (지금)` : label;
+    swatch.title = item.current === color ? t("{label} (지금)", { label }) : label;
     swatch.setAttribute("aria-label", swatch.title);
     swatch.addEventListener("click", () => {
       closeCtxMenu();
@@ -6281,7 +6411,7 @@ document.addEventListener("contextmenu", (e) => {
   e.preventDefault();
 });
 
-async function copyText(text, message = "경로를 복사했습니다") {
+async function copyText(text, message = t("경로를 복사했습니다")) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -6313,30 +6443,30 @@ function itemMenu(path, isFolder, extra = []) {
   const items = [
     ...extra,
     "-",
-    { label: "탐색기에서 보기", onClick: () => revealProjectItem(path, false) },
-    isFolder ? null : { label: "들어 있는 폴더 열기", onClick: () => revealProjectItem(path, true) },
-    { label: "경로 복사", onClick: () => copyText(fullPathOf(path)) },
+    { label: t("탐색기에서 보기"), onClick: () => revealProjectItem(path, false) },
+    isFolder ? null : { label: t("들어 있는 폴더 열기"), onClick: () => revealProjectItem(path, true) },
+    { label: t("경로 복사"), onClick: () => copyText(fullPathOf(path)) },
     "-",
-    { label: notes.length > 0 ? "메모 보기·고치기" : "메모 쓰기", onClick: () => openNoteModal({ kind: "item", path, isFolder }) },
+    { label: notes.length > 0 ? t("메모 보기·고치기") : t("메모 쓰기"), onClick: () => openNoteModal({ kind: "item", path, isFolder }) },
     mark === "folder"
-      ? { label: "중요 표시 (상위 폴더에 표시됨)", disabled: true, title: `상위 폴더: ${coveringFolder(annot.marks, path)}` }
-      : { label: mark ? "중요 표시 해제" : "중요 표시", onClick: () => toggleMark(path, isFolder, !mark) },
+      ? { label: t("중요 표시 (상위 폴더에 표시됨)"), disabled: true, title: t("상위 폴더: {v}", { v: coveringFolder(annot.marks, path) }) }
+      : { label: mark ? t("중요 표시 해제") : t("중요 표시"), onClick: () => toggleMark(path, isFolder, !mark) },
     guard === "folder"
-      ? { label: "복원 방지 (상위 폴더에 걸림)", disabled: true }
+      ? { label: t("복원 방지 (상위 폴더에 걸림)"), disabled: true }
       : {
-          label: guard ? "복원 방지 해제" : "복원 방지",
-          title: "복원 방지한 항목은 롤백해도 바뀌지 않습니다",
+          label: guard ? t("복원 방지 해제") : t("복원 방지"),
+          title: t("복원 방지한 항목은 롤백해도 바뀌지 않습니다"),
           onClick: () => toggleItemGuard(path, isFolder, !guard),
         },
     "-",
     awaiting
-      ? { label: isFolder ? "정리 화면에서 이 폴더 빼기" : "정리 화면에서 이 파일 빼기", title: "최초 확정 전에는 정리 화면에서 뺍니다", onClick: () => openScope(path) }
-      : { label: isFolder ? "이 폴더를 앞으로 백업에서 빼기" : "이 파일을 앞으로 백업에서 빼기", onClick: () => excludeFromBackup(path, isFolder) },
+      ? { label: isFolder ? t("정리 화면에서 이 폴더 빼기") : t("정리 화면에서 이 파일 빼기"), title: t("최초 확정 전에는 정리 화면에서 뺍니다"), onClick: () => openScope(path) }
+      : { label: isFolder ? t("이 폴더를 앞으로 백업에서 빼기") : t("이 파일을 앞으로 백업에서 빼기"), onClick: () => excludeFromBackup(path, isFolder) },
   ];
   if (suggestion && suggestion.folder && suggestion.folder.toLowerCase() !== String(path).toLowerCase() && suggestion.tone === "skip") {
     items.push(awaiting
-      ? { label: `정리 화면에서 ${suggestion.folder} 폴더 전체 빼기`, onClick: () => openScope(suggestion.folder) }
-      : { label: `${suggestion.folder} 폴더 전체를 앞으로 백업에서 빼기`, onClick: () => excludeFromBackup(suggestion.folder, true) });
+      ? { label: t("정리 화면에서 {folder} 폴더 전체 빼기", { folder: suggestion.folder }), onClick: () => openScope(suggestion.folder) }
+      : { label: t("{folder} 폴더 전체를 앞으로 백업에서 빼기", { folder: suggestion.folder }), onClick: () => excludeFromBackup(suggestion.folder, true) });
   }
   return items;
 }
@@ -6348,13 +6478,13 @@ function openChangeMenu(e, change) {
   const extra = [];
   if (!change.is_folder) {
     extra.push(canCompare(change.path)
-      ? { label: "내용 보기", onClick: () => openDiff(found.snapshot_id, change.path, found.base_id) }
-      : { label: "내용 보기 (비교 불가 형식)", disabled: true });
+      ? { label: t("내용 보기"), onClick: () => openDiff(found.snapshot_id, change.path, found.base_id) }
+      : { label: t("내용 보기 (비교 불가 형식)"), disabled: true });
     extra.push("-");
     if (found.base_id !== null) {
-      extra.push({ label: `변경 전으로 (#${found.base_id})`, onClick: () => openRollbackModal(found.base_id, change.path) });
+      extra.push({ label: t("변경 전으로 (#{base_id})", { base_id: found.base_id }), onClick: () => openRollbackModal(found.base_id, change.path) });
     }
-    extra.push({ label: `이 회차로 (#${found.snapshot_id})`, onClick: () => openRollbackModal(found.snapshot_id, change.path) });
+    extra.push({ label: t("이 회차로 (#{snapshot_id})", { snapshot_id: found.snapshot_id }), onClick: () => openRollbackModal(found.snapshot_id, change.path) });
   }
   openMenu(e.clientX, e.clientY, itemMenu(change.path, change.is_folder, extra));
 }
@@ -6367,11 +6497,11 @@ function openGroupMenu(e, folder) {
     renderChangeGroups();
   };
   const extra = [
-    { label: "모두 펼치기", onClick: () => expandAll(false) },
-    { label: "모두 접기", onClick: () => expandAll(true) },
+    { label: t("모두 펼치기"), onClick: () => expandAll(false) },
+    { label: t("모두 접기"), onClick: () => expandAll(true) },
   ];
   if (!folder) {
-    openMenu(e.clientX, e.clientY, [...extra, "-", { label: "프로젝트 폴더 경로 복사", onClick: () => copyText(fullPathOf("")) }]);
+    openMenu(e.clientX, e.clientY, [...extra, "-", { label: t("프로젝트 폴더 경로 복사"), onClick: () => copyText(fullPathOf("")) }]);
     return;
   }
   openMenu(e.clientX, e.clientY, itemMenu(folder, true, extra));
@@ -6382,23 +6512,23 @@ function openSnapMenu(e, snap) {
   if (snap.damaged) return;
   const note = annot.snapshots[snap.id];
   openMenu(e.clientX, e.clientY, [
-    { label: "바뀐 파일 보기", onClick: () => openHistory(snap.id) },
-    { label: note ? "회차 메모 고치기" : "회차 메모 달기", onClick: () => openNoteModal({ kind: "snapshot", id: snap.id }) },
+    { label: t("바뀐 파일 보기"), onClick: () => openHistory(snap.id) },
+    { label: note ? t("회차 메모 고치기") : t("회차 메모 달기"), onClick: () => openNoteModal({ kind: "snapshot", id: snap.id }) },
     "-",
-    { label: "이 회차로 롤백", onClick: () => openRollbackModal(snap.id) },
-    { label: "빈 폴더에 조립", onClick: () => openAssemble({ project: state.selectedPath }, $projName.textContent, snap.id) },
+    { label: t("이 회차로 롤백"), onClick: () => openRollbackModal(snap.id) },
+    { label: t("빈 폴더에 조립"), onClick: () => openAssemble({ project: state.selectedPath }, $projName.textContent, snap.id) },
     "-",
-    { label: "이 회차를 새 기준점으로", title: "이 회차 이전의 회차를 모두 지워 이 회차부터 새로 시작합니다", onClick: () => openRebase(snap) },
-    { label: "회차 삭제", danger: true, onClick: () => openStorage(snap.id) },
+    { label: t("이 회차를 새 기준점으로"), title: t("이 회차 이전의 회차를 모두 지워 이 회차부터 새로 시작합니다"), onClick: () => openRebase(snap) },
+    { label: t("회차 삭제"), danger: true, onClick: () => openStorage(snap.id) },
   ]);
 }
 
 async function toggleMark(path, isFolder, marked) {
   try {
     await invoke("set_mark", { projectPath: state.selectedPath, path, isFolder, marked });
-    toast(marked ? `중요 표시: ${path}` : `중요 표시 해제: ${path}`);
+    toast(marked ? t("중요 표시: {path}", { path }) : t("중요 표시 해제: {path}", { path }));
   } catch (e) {
-    toast(`중요 표시 실패: ${e}`, true);
+    toast(t("중요 표시 실패: {e}", { e }), true);
   }
   await loadAnnotations(true);
 }
@@ -6410,9 +6540,9 @@ async function toggleItemGuard(path, isFolder, on) {
     } else {
       await invoke("remove_guard", { projectPath: state.selectedPath, path });
     }
-    toast(on ? `복원 방지: ${path}` : `복원 방지 해제: ${path}`);
+    toast(on ? t("복원 방지: {path}", { path }) : t("복원 방지 해제: {path}", { path }));
   } catch (e) {
-    toast(`복원 방지 설정 실패: ${e}`, true);
+    toast(t("복원 방지 설정 실패: {e}", { e }), true);
   }
   await loadAnnotations(true);
 }
@@ -6421,24 +6551,24 @@ async function toggleItemGuard(path, isFolder, on) {
 function confirmMarked(action, paths) {
   if (paths.length === 0) return true;
   const shown = paths.slice(0, 10).map((p) => `  ${p}`).join("\n");
-  const more = paths.length > 10 ? `\n  외 ${paths.length - 10}개` : "";
-  return confirm(`중요 표시된 항목입니다.\n\n${shown}${more}\n\n그래도 ${action}?`);
+  const more = paths.length > 10 ? t("\n  외 {v}개", { v: paths.length - 10 }) : "";
+  return confirm(t("중요 표시된 항목입니다.\n\n{shown}{more}\n\n그래도 {action}?", { shown, more, action }));
 }
 
 async function excludeFromBackup(path, isFolder) {
   const marked = isMarked(path, isFolder) ? [path] : [];
   if (isFolder) marked.push(...marksInside(path).map((key) => key.replace(/\/$/, "")));
-  if (!confirmMarked("앞으로 백업에서 빼시겠습니까", marked)) return;
+  if (!confirmMarked(t("앞으로 백업에서 빼시겠습니까"), marked)) return;
   const message =
-    `${path}\n\n이 ${isFolder ? "폴더" : "파일"}를 앞으로 백업에서 뺍니다.\n` +
-    "이미 저장된 회차와 원본 파일은 그대로 둡니다. 설정의 제외 목록에서 다시 넣을 수 있습니다. 계속할까요?";
+    (isFolder ? t("{path}\n\n이 폴더를 앞으로 백업에서 뺍니다.\n", { path }) : t("{path}\n\n이 파일을 앞으로 백업에서 뺍니다.\n", { path })) +
+    t("이미 저장된 회차와 원본 파일은 그대로 둡니다. 설정의 제외 목록에서 다시 넣을 수 있습니다. 계속할까요?");
   if (!confirm(message)) return;
   try {
     await invoke("add_exclusion", { projectPath: state.selectedPath, path });
-    toast(`앞으로 백업에서 뺍니다: ${path}`);
+    toast(t("앞으로 백업에서 뺍니다: {path}", { path }));
     await refreshProjects();
   } catch (e) {
-    alert(`백업에서 빼지 못했습니다\n\n${e}`);
+    alert(t("백업에서 빼지 못했습니다\n\n{e}", { e }));
   }
 }
 
@@ -6461,15 +6591,15 @@ const noteState = { open: false, target: null, busy: false };
 
 function noteInfoText(note) {
   if (!note) return "";
-  const when = new Date(note.updated).toLocaleString();
+  const when = new Date(note.updated).toLocaleString(DATE_LOCALE);
   const mine = !note.author || note.author === annot.author;
-  return `${mine ? "" : "다른 사람이 쓴 메모 · "}${note.author || "작성자 모름"} · ${when}`;
+  return `${mine ? "" : t("다른 사람이 쓴 메모 · ")}${note.author || t("작성자 모름")} · ${when}`;
 }
 
 function updateNoteScopeHint() {
   $noteScopeHint.textContent = $noteShared.checked
-    ? "공유 메모는 이 폴더 안에 저장됩니다. 폴더를 넘겨받은 사람도 볼 수 있고, 회차에 함께 저장돼 롤백하면 그때 내용으로 돌아갑니다."
-    : "개인 메모는 이 PC의 보관소에만 저장됩니다. 폴더를 넘겨도 따라가지 않고, 롤백해도 바뀌지 않습니다.";
+    ? t("공유 메모는 이 폴더 안에 저장됩니다. 폴더를 넘겨받은 사람도 볼 수 있고, 회차에 함께 저장돼 롤백하면 그때 내용으로 돌아갑니다.")
+    : t("개인 메모는 이 PC의 보관소에만 저장됩니다. 폴더를 넘겨도 따라가지 않고, 롤백해도 바뀌지 않습니다.");
 }
 
 function updateNoteCount() {
@@ -6484,27 +6614,27 @@ function openNoteModal(target) {
   let existing = null;
   if (target.kind === "day") {
     existing = target.text ? { text: target.text } : null;
-    $noteTitle.textContent = "날짜 메모";
+    $noteTitle.textContent = t("날짜 메모");
     $noteTarget.textContent = target.date;
     $noteScope.classList.add("hidden");
-    $noteScopeHint.textContent = "날짜 메모는 이 PC의 보관소에만 저장되는 개인 메모입니다. 달력과 모아보기에 표시됩니다.";
+    $noteScopeHint.textContent = t("날짜 메모는 이 PC의 보관소에만 저장되는 개인 메모입니다. 달력과 모아보기에 표시됩니다.");
   } else if (target.kind === "snapshot") {
     existing = annot.snapshots[target.id] || null;
-    $noteTitle.textContent = "회차 메모";
+    $noteTitle.textContent = t("회차 메모");
     $noteTarget.textContent = `#${target.id}`;
     $noteScope.classList.add("hidden");
-    $noteScopeHint.textContent = "회차 메모는 이 PC의 보관소에만 저장됩니다. 회차 내용은 바뀌지 않습니다.";
+    $noteScopeHint.textContent = t("회차 메모는 이 PC의 보관소에만 저장됩니다. 회차 내용은 바뀌지 않습니다.");
   } else {
     const notes = notesOf(target.path, target.isFolder);
     existing = notes.find((n) => n.shared) || notes[0] || null;
-    $noteTitle.textContent = target.isFolder ? "폴더 메모" : "파일 메모";
-    $noteTarget.textContent = target.path;
+    $noteTitle.textContent = target.isFolder ? t("폴더 메모") : t("파일 메모");
+    skipI18n($noteTarget).textContent = target.path;
     $noteScope.classList.remove("hidden");
     $noteShared.checked = Boolean(existing && existing.shared);
     $notePrivate.checked = !$noteShared.checked;
     updateNoteScopeHint();
     if (notes.length > 1) {
-      $noteScopeHint.textContent += " 이 항목에는 공유 메모와 개인 메모가 모두 있습니다. 저장하면 고른 쪽 하나만 남습니다.";
+      $noteScopeHint.textContent += t(" 이 항목에는 공유 메모와 개인 메모가 모두 있습니다. 저장하면 고른 쪽 하나만 남습니다.");
     }
   }
   $noteText.value = existing ? existing.text : "";
@@ -6528,7 +6658,7 @@ async function saveNote(text) {
   const target = noteState.target;
   if (!target || noteState.busy) return;
   if ([...text].length > NOTE_MAX) {
-    toast(`메모는 ${NOTE_MAX.toLocaleString()}자까지 쓸 수 있습니다`, true);
+    toast(t("메모는 {NOTE_MAX}자까지 쓸 수 있습니다", { NOTE_MAX: NOTE_MAX.toLocaleString() }), true);
     return;
   }
   noteState.busy = true;
@@ -6556,11 +6686,11 @@ async function saveNote(text) {
         }
       }
     }
-    toast(text.trim() ? "메모를 저장했습니다" : "메모를 지웠습니다");
+    toast(text.trim() ? t("메모를 저장했습니다") : t("메모를 지웠습니다"));
     noteState.busy = false;
     closeNoteModal();
   } catch (e) {
-    alert(`메모를 저장하지 못했습니다\n\n${e}`);
+    alert(t("메모를 저장하지 못했습니다\n\n{e}", { e }));
   } finally {
     noteState.busy = false;
     $btnNoteSave.disabled = false;
@@ -6578,7 +6708,7 @@ $noteShared.addEventListener("change", updateNoteScopeHint);
 $notePrivate.addEventListener("change", updateNoteScopeHint);
 $btnNoteSave.addEventListener("click", () => saveNote($noteText.value));
 $btnNoteDelete.addEventListener("click", () => {
-  if (confirm("이 메모를 지웁니다. 계속할까요?")) saveNote("");
+  if (confirm(t("이 메모를 지웁니다. 계속할까요?"))) saveNote("");
 });
 $noteModal.addEventListener("click", (e) => {
   if (e.target && e.target.dataset && e.target.dataset.closeNote === "1") closeNoteModal();
@@ -6600,7 +6730,7 @@ const $lockForgot = document.getElementById("lock-forgot");
 const lockState = { locked: true, enabled: false, idleMinutes: 0, lastActive: Date.now(), file: "", busy: false };
 
 function forgotText(file) {
-  return `번호를 잊으셨으면 FolderSVN 을 끄고 ${displayPath(file)} 파일을 지운 뒤 다시 켜세요. 잠금이 꺼집니다.`;
+  return t("번호를 잊으셨으면 FolderSVN 을 끄고 {file} 파일을 지운 뒤 다시 켜세요. 잠금이 꺼집니다.", { file: displayPath(file) });
 }
 
 function showLockScreen(message = "") {
@@ -6608,7 +6738,7 @@ function showLockScreen(message = "") {
   closeCtxMenu();
   if (centralChangeState.open) closeCentralChange();
   $lockScreen.classList.remove("hidden");
-  $lockTitle.textContent = "잠금 번호 4자리를 입력하세요";
+  $lockTitle.textContent = t("잠금 번호 4자리를 입력하세요");
   $lockPin.classList.remove("hidden");
   $lockPin.value = "";
   $lockMessage.textContent = message;
@@ -6630,17 +6760,17 @@ async function refreshLockStatus() {
     lockState.enabled = status.enabled;
     lockState.idleMinutes = status.idle_minutes;
     lockState.file = status.file;
-    if (status.locked) showLockScreen(status.wait_seconds > 0 ? `${status.wait_seconds}초 뒤에 다시 입력하세요.` : "");
+    if (status.locked) showLockScreen(status.wait_seconds > 0 ? t("{wait_seconds}초 뒤에 다시 입력하세요.", { wait_seconds: status.wait_seconds }) : "");
     else hideLockScreen();
     return status;
   } catch (e) {
     // 잠금 설정을 읽지 못하면 잠근 채로 원인을 알린다.
     $lockScreen.classList.remove("hidden");
     lockState.locked = true;
-    $lockTitle.textContent = "잠금 설정을 읽지 못했습니다";
+    $lockTitle.textContent = t("잠금 설정을 읽지 못했습니다");
     $lockPin.classList.add("hidden");
     $lockMessage.textContent = displayText(String(e));
-    $lockForgot.textContent = "FolderSVN 을 끄고 위 잠금 설정 파일을 지운 뒤 다시 켜면 잠금이 꺼집니다.";
+    $lockForgot.textContent = t("FolderSVN 을 끄고 위 잠금 설정 파일을 지운 뒤 다시 켜면 잠금이 꺼집니다.");
     return null;
   }
 }
@@ -6702,24 +6832,24 @@ async function refreshLockSettings() {
   $lockCurrent.classList.toggle("hidden", !status.has_pin);
   $lockCurrent.value = "";
   $lockNew.value = "";
-  $btnLockPin.textContent = status.has_pin ? "번호 바꾸기" : "번호 정하기";
+  $btnLockPin.textContent = status.has_pin ? t("번호 바꾸기") : t("번호 정하기");
   $btnLockNow.disabled = !status.enabled;
   $lockSettingsHint.textContent = status.has_pin
-    ? `잠금을 켜고 끄거나 번호를 바꿀 때는 지금 번호를 입력하세요. ${forgotText(status.file)}`
-    : "먼저 숫자 4자리 번호를 정한 뒤 잠금을 켜세요.";
+    ? t("잠금을 켜고 끄거나 번호를 바꿀 때는 지금 번호를 입력하세요. {v}", { v: forgotText(status.file) })
+    : t("먼저 숫자 4자리 번호를 정한 뒤 잠금을 켜세요.");
 }
 
 async function changeLockOptions() {
   const current = lockHasPin ? $lockCurrent.value : null;
   if (lockHasPin && current.length !== 4) {
-    toast("지금 잠금 번호 4자리를 입력하세요", true);
+    toast(t("지금 잠금 번호 4자리를 입력하세요"), true);
     await refreshLockSettings();
     $lockCurrent.focus();
     return;
   }
   try {
     await invoke("set_lock_options", { current, enabled: $lockEnabled.checked, idleMinutes: Number($lockIdle.value) });
-    toast($lockEnabled.checked ? "앱 잠금을 켰습니다" : "앱 잠금을 껐습니다");
+    toast($lockEnabled.checked ? t("앱 잠금을 켰습니다") : t("앱 잠금을 껐습니다"));
   } catch (e) {
     toast(String(e), true);
   }
@@ -6733,12 +6863,12 @@ for (const input of [$lockCurrent, $lockNew]) {
 }
 $btnLockPin.addEventListener("click", async () => {
   if ($lockNew.value.length !== 4) {
-    toast("새 번호는 숫자 4자리로 입력하세요", true);
+    toast(t("새 번호는 숫자 4자리로 입력하세요"), true);
     return;
   }
   try {
     await invoke("set_lock_pin", { current: lockHasPin ? $lockCurrent.value : null, pin: $lockNew.value });
-    toast(lockHasPin ? "잠금 번호를 바꿨습니다" : "잠금 번호를 정했습니다. 잠금을 켜려면 위 칸을 체크하세요");
+    toast(lockHasPin ? t("잠금 번호를 바꿨습니다") : t("잠금 번호를 정했습니다. 잠금을 켜려면 위 칸을 체크하세요"));
   } catch (e) {
     toast(String(e), true);
   }
@@ -6761,7 +6891,7 @@ let startupScanDone = false;
 listen("startup-scan-finished", (evt) => {
   startupScanDone = true;
   const blocked = evt && evt.payload && evt.payload.blocked;
-  if (blocked) toast(`켤 때 변경 확인을 하지 못했습니다: ${blocked}`, true);
+  if (blocked) toast(t("켤 때 변경 확인을 하지 못했습니다: {blocked}", { blocked }), true);
   if (startupMode !== "skip") allowPendingCounts();
 });
 
@@ -6784,10 +6914,10 @@ async function askStartupCheck() {
   }
   startupState.open = true;
   document.getElementById("startup-summary").textContent =
-    `등록된 프로젝트 ${view.total}개 중 켤 때 자동 확인하는 프로젝트가 ${view.auto_count}개입니다. ` +
-    "앱이 꺼져 있던 동안 바뀐 파일을 어떻게 확인할까요?";
-  document.getElementById("btn-startup-auto").textContent = `자동 확인 프로젝트만 (${view.auto_count}개)`;
-  document.getElementById("btn-startup-all").textContent = `모든 프로젝트 (${view.total}개)`;
+    t("등록된 프로젝트 {total}개 중 켤 때 자동 확인하는 프로젝트가 {auto_count}개입니다. ", { total: view.total, auto_count: view.auto_count }) +
+    t("앱이 꺼져 있던 동안 바뀐 파일을 어떻게 확인할까요?");
+  document.getElementById("btn-startup-auto").textContent = t("자동 확인 프로젝트만 ({auto_count}개)", { auto_count: view.auto_count });
+  document.getElementById("btn-startup-all").textContent = t("모든 프로젝트 ({total}개)", { total: view.total });
   document.getElementById("startup-remember").checked = false;
   $startupModal.classList.remove("hidden");
   $startupModal.setAttribute("aria-hidden", "false");
@@ -6797,11 +6927,11 @@ async function chooseStartupCheck(mode) {
   const remember = document.getElementById("startup-remember").checked;
   try {
     await invoke("run_startup_check", { mode, remember });
-    toast(mode === "skip" ? "이번에는 확인하지 않습니다. 실시간 감시는 계속합니다" : "백그라운드에서 확인합니다");
+    toast(mode === "skip" ? t("이번에는 확인하지 않습니다. 실시간 감시는 계속합니다") : t("백그라운드에서 확인합니다"));
     // 세기는 켤 때 확인이 끝났다는 알림을 받은 뒤 시작한다.
     startupMode = mode;
   } catch (e) {
-    toast(`확인 시작 실패: ${e}`, true);
+    toast(t("확인 시작 실패: {e}", { e }), true);
     return;
   }
   startupState.open = false;
@@ -6825,9 +6955,9 @@ async function refreshStartupSetting() {
 $startupMode.addEventListener("change", async () => {
   try {
     await invoke("set_startup_mode", { mode: $startupMode.value });
-    toast("다음에 켤 때부터 적용합니다");
+    toast(t("다음에 켤 때부터 적용합니다"));
   } catch (e) {
-    toast(`설정 실패: ${e}`, true);
+    toast(t("설정 실패: {e}", { e }), true);
     await refreshStartupSetting();
   }
 });
@@ -6837,9 +6967,9 @@ $startupMode.addEventListener("change", async () => {
 const projectColors = new Map();
 const DEFAULT_PROJECT_COLOR = "#8a97a8";
 const COLOR_CHOICES = [
-  ["#2f6fd0", "파랑"], ["#7c4dcc", "보라"], ["#138a8a", "청록"], ["#d97a14", "주황"], ["#c2418c", "분홍"],
-  ["#34495e", "남색"], ["#2a9bd8", "하늘"], ["#9a6b2f", "갈색"], ["#4b5bd6", "남보라"], ["#6b8e23", "올리브"],
-  ["#2f9e5b", "초록"], ["#d14343", "빨강"],
+  ["#2f6fd0", t("파랑")], ["#7c4dcc", t("보라")], ["#138a8a", t("청록")], ["#d97a14", t("주황")], ["#c2418c", t("분홍")],
+  ["#34495e", t("남색")], ["#2a9bd8", t("하늘")], ["#9a6b2f", t("갈색")], ["#4b5bd6", t("남보라")], ["#6b8e23", t("올리브")],
+  ["#2f9e5b", t("초록")], ["#d14343", t("빨강")],
 ];
 
 /** 색을 바꾸고, 전과 달라졌으면 true. */
@@ -6874,7 +7004,7 @@ function projectDayDots(projects) {
     box.append(item);
   }
   if (sorted.length > MAX) box.append(scopeElement("span", "cal-proj-more", `+${sorted.length - MAX}`));
-  box.title = sorted.map((p) => `${p.name} ${p.snapshot_count}회`).join(" · ");
+  box.title = sorted.map((p) => t("{name} {snapshot_count}회", { name: p.name, snapshot_count: p.snapshot_count })).join(" · ");
   return box;
 }
 
@@ -6904,13 +7034,45 @@ async function changeProjectColor(project, color) {
     if (calState.selectedDate) renderDayDetail(calState.selectedDate);
     if (state.view === "project" && state.selectedPath === project.path) await selectProject(project.path);
   } catch (e) {
-    toast(`색을 바꾸지 못했습니다: ${e}`, true);
+    toast(t("색을 바꾸지 못했습니다: {e}", { e }), true);
   }
+}
+
+// ---- 화면 언어 ----
+
+const $settingsLanguage = document.getElementById("settings-language");
+$settingsLanguage.value = I18N.lang;
+$settingsLanguage.addEventListener("change", async () => {
+  const code = $settingsLanguage.value;
+  try {
+    await invoke("set_language", { language: code });
+    I18N.setLang(code);
+    location.reload();
+  } catch (e) {
+    $settingsLanguage.value = I18N.lang;
+    toast(t("언어를 바꾸지 못했습니다: {e}", { e }), true);
+  }
+});
+
+// 2026-12-08: 프로그램에 저장된 언어가 화면과 다르면 맞춘 뒤 다시 불러온다.
+async function syncLanguage() {
+  try {
+    const code = await invoke("get_language");
+    if (code !== I18N.lang) {
+      I18N.setLang(code);
+      location.reload();
+      return false;
+    }
+  } catch (_) {
+    // 2026-12-08: 확인하지 못하면 지금 언어로 계속한다.
+  }
+  return true;
 }
 
 // ---- 초기 부팅 ----
 
 (async () => {
+  if (!(await syncLanguage())) return;
   refreshLockStatus();
   showHome();
   await initCalendar();
