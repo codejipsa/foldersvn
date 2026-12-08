@@ -1,149 +1,155 @@
 # FolderSVN
 
-폴더를 등록해 두면 파일이 바뀔 때마다 그 상태를 회차로 남겨 두는 윈도우용 백업 프로그램입니다.
-커밋을 따로 하지 않아도 되고, 원하는 날짜의 상태로 폴더 전체나 파일 몇 개만 되돌릴 수 있습니다.
+**English** | [한국어](README.ko.md)
 
-인터넷에 연결하지 않습니다. 모든 데이터는 이 PC와, 직접 지정한 보관소 폴더(외장하드, NAS 등)에만 저장됩니다.
+> **Automatic folder snapshots that work completely offline. Built for air-gapped and cloud-restricted environments.**
+>
+> ⬇️ **[Download for Windows (latest release)](https://github.com/codejipsa/foldersvn/releases/latest)**
 
-![홈 화면](docs/images/home.png)
+FolderSVN is a Windows backup tool that watches the folders you register and saves a numbered snapshot every time their files change.
+There is nothing to commit by hand. You can roll a whole folder, or just a few files, back to how it looked on any day.
 
-## 이런 경우에 씁니다
+It never connects to the internet. All data stays on this PC and in a storage folder you choose (an external drive, a NAS, and so on).
 
-- Git을 쓰기엔 번거로운 폴더: 문서, 디자인 파일, 설정 파일, 오래된 사내 프로젝트
-- Git을 쓰더라도 커밋 사이에 바뀐 내용, `.gitignore`에 걸린 파일, 큰 바이너리까지 남겨 두고 싶을 때
-- 실수로 지우거나 덮어쓴 파일을 어제 상태로 되살리고 싶을 때
-- 여러 프로젝트의 작업 기록을 달력으로 한눈에 보고 싶을 때
+![Home screen](docs/images/home.png)
 
-## 주요 기능
+## When to use it
 
-**자동 백업**
-- 등록한 폴더를 감시하다가 변경이 잠시 멈추면 새 회차를 저장합니다.
-- 프로그램이 꺼져 있던 동안 바뀐 파일은 다음에 켤 때 비교해서 저장합니다.
-- 같은 내용의 파일은 한 번만 저장합니다. 파일 내용의 SHA-256 값으로 구분하므로 회차가 쌓여도 용량이 크게 늘지 않습니다.
-- 백업하지 않을 폴더와 파일을 고를 수 있습니다. 제외한 폴더 안에서도 필요한 파일만 따로 남길 수 있습니다.
+- Folders where Git is too much hassle: documents, design files, configuration files, old in-house projects
+- Projects that already use Git, when you also want to keep what changed between commits, files caught by `.gitignore`, and large binaries
+- When a file was deleted or overwritten by mistake and you want yesterday's version back
+- When you want to see the work history of many projects at a glance on a calendar
 
-**되돌리기**
-- 회차를 골라 폴더 전체를 그 시점으로 되돌립니다. 되돌린 뒤에도 "되돌리기 / 다시하기"로 오갈 수 있습니다.
-- 바뀐 파일 목록에서 필요한 파일만 골라 되돌릴 수 있습니다.
-- 두 회차를 비교하고 파일 내용의 차이를 줄 단위로 봅니다.
-- 운영 설정이나 라이선스 파일처럼 되돌리면 안 되는 파일은 "복원 방지"로 묶어 둘 수 있습니다.
+## Features
 
-**달력과 기록**
-- 홈 달력에 날짜마다 어느 프로젝트에서 몇 번 저장했는지 색 점으로 표시합니다.
-- 프로젝트 달력에서 날짜를 누르면 그날의 회차와 메모가 나옵니다. "모아보기"로 저장한 날만 모아 볼 수도 있습니다.
-- 날짜, 회차, 파일, 폴더마다 메모를 남길 수 있습니다.
+**Automatic backup**
+- Watches registered folders and saves a new snapshot once changes settle down.
+- Files that changed while the program was closed are compared and saved the next time it starts.
+- Identical files are stored only once. Contents are identified by their SHA-256 hash, so storage barely grows as snapshots pile up.
+- Choose folders and files to exclude. You can still keep selected files inside an excluded folder.
 
-![프로젝트 화면](docs/images/project.png)
+**Restore**
+- Pick a snapshot and roll the whole folder back to that point. Undo and redo let you move back and forth afterwards.
+- Pick only the files you need from the list of changed files and restore just those.
+- Compare two snapshots and view line-by-line differences in file contents.
+- Protect files that must never be rolled back, such as production settings or license files, with "restore protection".
 
-**프로젝트 관리**
-- 왼쪽 목록을 끌어서 순서를 바꿉니다. 순번 아래에 시작, 시제품, 개발단계, 구축단계, 완료단계, 유지단계 중 하나를 표시할 수 있습니다.
-- 개발 기간을 넣으면 남은 날짜(D-day)를 보여 주고, 종료일이 지나면 개발에 걸린 기간을 "8개월 27일"처럼 계산합니다.
-- 유지보수 기간은 진행 중이면 지금까지의 기간을, 마감하면 마감일까지의 기간을 보여 줍니다.
-- 인수인계 기록을 남깁니다. 내가 넘겨준 것과 전 담당자에게서 넘겨받은 것을 구분해서 적습니다.
+**Calendar and history**
+- The home calendar shows colored dots for how many times each project was saved on each day.
+- Click a date on a project calendar to see that day's snapshots and notes. "Collect" shows only the days with saves.
+- Leave notes on dates, snapshots, files, and folders.
 
-![일정 설정](docs/images/schedule.png)
+![Project screen](docs/images/project.png)
 
-**보관소**
-- 모든 프로젝트의 회차를 보관소 폴더 하나에 모읍니다. 보관소만 있으면 PC를 바꿔도 이어서 쓸 수 있습니다.
-- 정한 일정에 따라 보관소 전체를 다른 드라이브로 복사합니다. 이어서 복사, 날짜별 폴더, 덮어쓰기 중에서 고릅니다.
-- 보관소를 다른 위치로 옮기거나, 원본 폴더를 다른 드라이브로 옮겨도 기록이 그대로 이어집니다.
+**Project management**
+- Drag the list on the left to reorder projects. Tag each one with a stage: start, prototype, development, build-out, completion, or maintenance.
+- Enter a development period to see the days remaining (D-day). After the end date, it shows how long development took, such as "8 months 27 days".
+- Maintenance periods show the time so far while active, or the time until the closing date once closed.
+- Keep handover records, separating what you handed over from what you received from the previous owner.
 
-**안전장치**
-- 저장, 되돌리기, 보관소 복사 도중에 전원이 꺼져도 다음에 켤 때 이어서 하거나 원래 상태로 돌려놓습니다.
-- 회차 파일이 손상되면 그 회차만 표시하고 나머지는 계속 씁니다.
-- 원본 폴더는 지우지 않습니다. 백업 데이터를 지우는 기능도 보관소 쪽 데이터만 지웁니다.
-- 앱에 PIN 잠금을 걸 수 있습니다.
+![Schedule settings](docs/images/schedule.png)
 
-**그 밖에**
-- 창을 닫으면 트레이로 내려가 감시를 계속합니다. 윈도우를 켤 때 함께 실행할 수 있습니다.
-- 회차를 저장하면 윈도우 알림으로 알려 줍니다. 저장할 때마다, 오래 걸릴 때만, 받지 않음 중에서 고릅니다.
+**Storage**
+- Snapshots from every project are collected in one storage folder. With that folder, you can continue on a new PC.
+- Copy the whole storage folder to another drive on a schedule: incremental copy, dated folders, or overwrite.
+- Move the storage folder, or move a source folder to another drive, and the history carries on.
 
-## 설치
+**Safety**
+- If the power goes out while saving, restoring, or copying storage, the next start either finishes the job or puts things back as they were.
+- If a snapshot file is damaged, only that snapshot is flagged and everything else keeps working.
+- Source folders are never deleted. Functions that delete backup data only touch the storage side.
+- Lock the app with a PIN.
 
-설치 프로그램 없이 압축 파일로 받아 씁니다.
+**Other**
+- Closing the window sends it to the tray, where it keeps watching. It can start with Windows.
+- Windows notifications tell you when a snapshot is saved: every time, only when it takes long, or never.
 
-1. [Releases](../../releases)에서 `FolderSVN-<버전>-windows-x64.zip`을 받습니다.
-2. 원하는 폴더에 압축을 풉니다.
-3. `foldersvn-gui.exe`를 실행합니다.
+## Install
 
-지울 때는 프로그램을 종료하고 압축을 푼 폴더를 지우면 됩니다. 설정에서 "윈도우 시작 시 실행"을 켰다면 먼저 끄세요.
+No installer. Download the zip and run it.
 
-필요한 것
-- Windows 10 또는 11 (64비트)
-- Microsoft Edge WebView2 런타임. Windows 11에는 기본으로 들어 있습니다.
+1. Download `FolderSVN-<version>-windows-x64.zip` from [Releases](https://github.com/codejipsa/foldersvn/releases/latest).
+2. Unzip it anywhere.
+3. Run `foldersvn-gui.exe`.
 
-## 처음 쓰는 순서
+To uninstall, quit the program and delete the unzipped folder. If you turned on "Start with Windows" in settings, turn it off first.
 
-1. 설정에서 보관소로 쓸 폴더를 정합니다. 원본과 다른 드라이브를 권합니다.
-2. "+ 추가"로 백업할 폴더를 등록합니다.
-3. 첫 회차를 확인하고 "정리하고 최초 확정"을 누릅니다. 빼고 싶은 폴더(빌드 결과물, 내려받은 라이브러리 등)는 이때 제외합니다.
-4. 이후로는 파일이 바뀔 때마다 자동으로 저장됩니다.
+Requirements
+- Windows 10 or 11 (64-bit)
+- Microsoft Edge WebView2 Runtime (included in Windows 11)
 
-## 직접 빌드하기
+## Getting started
 
-필요한 것
+1. In settings, choose a storage folder. A different drive from your source folders is recommended.
+2. Click "+ Add" to register a folder to back up.
+3. Check the first snapshot and confirm it. Exclude folders you don't need (build output, downloaded libraries, and so on) at this step.
+4. From then on, it saves automatically whenever files change.
+
+## Building from source
+
+Requirements
 - [Rust](https://www.rust-lang.org/tools/install) stable (`x86_64-pc-windows-msvc`)
-- Visual Studio Build Tools의 "C++를 사용한 데스크톱 개발" 구성 요소
+- Visual Studio Build Tools with the "Desktop development with C++" workload
 
 ```powershell
-git clone <이 저장소 주소>
+git clone https://github.com/codejipsa/foldersvn.git
 cd foldersvn
 cargo build --release --workspace
 ```
 
-결과물은 `target\release\` 아래에 생깁니다.
+Output goes to `target\release\`.
 
-| 파일 | 설명 |
+| File | Description |
 | --- | --- |
-| `foldersvn-gui.exe` | 프로그램 본체 |
-| `foldersvn-cli.exe` | 명령줄 도구 (`init`, `snap`, `watch`, `list`, `rollback`, `show` 등) |
+| `foldersvn-gui.exe` | The desktop app |
+| `foldersvn-cli.exe` | Command-line tool (`init`, `snap`, `watch`, `list`, `rollback`, `show`, and more) |
 
-테스트
+Tests
 
 ```powershell
 cargo test --workspace
 ```
 
-배포용 zip 만들기 (`dist\` 아래에 생깁니다)
+Build the release zip (written to `dist\`)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\make-zip.ps1
 ```
 
-## 데이터가 저장되는 곳
+## Where data is stored
 
-| 위치 | 내용 |
+| Location | Contents |
 | --- | --- |
-| 보관소 폴더 (설정에서 지정) | 회차, 파일 내용, 메모, 일정 |
-| `%USERPROFILE%\.foldersvn\registry.json` | 등록한 프로젝트 목록 |
-| `%APPDATA%\foldersvn\` | 프로그램 설정, 프로젝트 색과 단계 |
-| 각 프로젝트 폴더의 `.foldersvn-link` | 이 폴더가 보관소의 어느 프로젝트인지 가리키는 작은 파일 |
+| Storage folder (set in settings) | Snapshots, file contents, notes, schedules |
+| `%USERPROFILE%\.foldersvn\registry.json` | List of registered projects |
+| `%APPDATA%\foldersvn\` | App settings, project colors and stages |
+| `.foldersvn-link` in each project folder | A small file pointing to the project in storage |
 
-프로그램을 지워도 보관소 폴더는 남습니다. 다시 설치한 뒤 같은 보관소를 고르면 이어서 쓸 수 있습니다.
+Uninstalling leaves the storage folder in place. Reinstall, choose the same storage folder, and continue where you left off.
 
-## 구성
+## Layout
 
 ```
-src/        백업, 복원, 보관소, 감시 등 핵심 기능 (라이브러리 + 명령줄 도구)
-gui/        Tauri 2 데스크톱 앱
-ui/         화면 (HTML, CSS, JavaScript, 빌드 도구 없음)
-tests/      통합 테스트
+src/        Core: backup, restore, storage, watching (library + CLI)
+gui/        Tauri 2 desktop app
+ui/         Interface (HTML, CSS, JavaScript, no build step)
+tests/      Integration tests
 ```
 
-## 알려진 제한
+## Known limitations
 
-- Windows에서만 확인했습니다.
-- 한 번에 한 사람이 쓰는 것을 전제로 합니다. 여러 PC가 같은 보관소에 동시에 쓰는 경우는 지원하지 않습니다.
-- 화면은 한국어만 있습니다.
+- Tested on Windows only.
+- Designed for one user at a time. Several PCs writing to the same storage folder at once is not supported.
+- The interface is in Korean only for now.
 
-## 만든이
+## Author
 
-코드집사
+codejipsa
 
-## 문의
+## Contact
 
-버그나 제안은 [Issues](../../issues)에 남겨 주세요.
+Please report bugs and suggestions in [Issues](https://github.com/codejipsa/foldersvn/issues).
 
-## 라이선스
+## License
 
-[Apache License 2.0](LICENSE). 코드를 가져다 쓰거나 고쳐서 배포할 때는 [NOTICE](NOTICE) 파일과 소스 파일 맨 위의 저작권 표기를 함께 남겨 주세요.
+[Apache License 2.0](LICENSE). If you reuse or redistribute the code, keep the [NOTICE](NOTICE) file and the copyright headers at the top of the source files.
