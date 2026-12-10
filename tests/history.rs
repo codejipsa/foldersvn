@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 손상된 회차, 회차 비교, 파일별·전체 롤백, 빈 폴더, 조립 테스트. 임시 폴더만 사용한다.
 

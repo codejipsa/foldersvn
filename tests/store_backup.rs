@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 보관소 백업 테스트. 전역 설정 파일은 쓰지 않고 임시 폴더만 사용한다.
 

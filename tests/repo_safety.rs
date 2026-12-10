@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 복원 직전 변경 감지, 다른 `Repo` 의 기록 무효화, 큰 파일 저장, 되돌리기 결과, 중앙 저장소 이전을
 //! 확인한다. 임시 폴더만 사용한다.

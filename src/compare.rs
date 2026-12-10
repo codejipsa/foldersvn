@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 회차 비교: 두 스냅샷 사이에 달라진 파일과 폴더를 크기와 함께 구한다.
 

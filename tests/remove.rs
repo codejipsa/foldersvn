@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 등록 해제할 때 백업 데이터까지 지우는 기능. 임시 폴더만 사용한다.
 

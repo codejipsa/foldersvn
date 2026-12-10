@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 복원 방지 (파일·폴더 보호). 과거 어떤 스냅샷으로 롤백해도 "보호" 체크된 경로는
 //! 현재 상태 그대로 유지된다. 운영 설정·라이선스·법적 산출물 등 "실수로 돌아가면 치명적"

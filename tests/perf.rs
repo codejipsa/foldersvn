@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-03: 성능 벤치마크. 스냅샷과 변경 확인의 소요 시간을 잰다.
 //!

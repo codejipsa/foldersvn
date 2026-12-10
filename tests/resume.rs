@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 정전이나 강제 종료로 중간에 멈춘 작업을 이어서 하는 테스트. 멈춘 순간의 디스크 상태를 직접
 //! 만들어 확인한다. 임시 폴더만 사용한다.

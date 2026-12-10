@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 중앙 저장소 변경 테스트. 전역 설정과 레지스트리는 건드리지 않고 임시 폴더만 사용한다.
 

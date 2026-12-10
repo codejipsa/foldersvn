@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-10: 회차의 파일을 원래 이름의 읽기 전용 사본으로 꺼내고, 원본은 바꾸지 않는다.
 

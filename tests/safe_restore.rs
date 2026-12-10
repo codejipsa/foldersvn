@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 손상된 백업, 잠긴 파일, 저장되지 않은 파일이 있을 때의 복원 테스트. 임시 폴더만 사용한다.
 

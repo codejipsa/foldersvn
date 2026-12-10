@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 설정 파일을 정전에도 깨지지 않게 쓰고, 손상됐을 때 사본으로 읽는다.
 //!

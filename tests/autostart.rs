@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 자동 실행 설정 테스트. 실제 자동 실행 키 대신 HKCU 아래의 임시 키를 사용한다.
 #![cfg(windows)]

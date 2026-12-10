@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-03: 원본소스 이관 테스트. 전역 설정과 등록 목록은 건드리지 않고 임시 폴더만 사용한다.
 

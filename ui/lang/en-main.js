@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 // 2026-12-08: main.js 문구의 영어 사전. "<키>|one" 은 n === 1, "<키>|<문맥>" 은 tc() 용.
 window.I18N_EN = Object.assign(window.I18N_EN || {}, {

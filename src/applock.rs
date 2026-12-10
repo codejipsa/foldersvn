@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 앱 화면 잠금. 숫자 4자리로 FolderSVN 화면을 잠근다.
 //!

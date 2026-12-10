@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 // 2026-12-08: 화면 언어. 한국어 문구를 키로 쓰고, 영어 사전(ui/lang/en*.js)에 없으면 한국어를 그대로 쓴다.
 // 2026-12-08: main.js 보다 먼저 읽는 일반 스크립트. 언어는 localStorage 에 두고, 시작할 때 프로그램 설정과 맞춘다.

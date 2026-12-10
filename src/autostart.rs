@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! Windows 로그인 시 자동 실행 (현재 사용자 전용, 관리자 권한 불필요).
 //!

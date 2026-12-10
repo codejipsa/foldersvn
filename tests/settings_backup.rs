@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 설정 파일 사본(.bak)으로 읽기, 손상된 공유 메모 파일, 등록 위치 확인, CLI 롤백·등록 해제 테스트.
 //! 임시 폴더만 사용한다. CLI 는 홈 폴더를 임시 폴더로 바꾼 자식 프로세스로 실행한다.

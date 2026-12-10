@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 조립: 원본 폴더가 없어도 선택한 스냅샷을 빈 폴더에 되살린다.
 //!

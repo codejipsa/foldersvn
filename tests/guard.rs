@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 복원 방지(guard) 기능 테스트.
 //! 보호 등록된 파일·폴더는 전체 롤백·선택 복원 어느 쪽에서도 건드리지 않아야 한다.

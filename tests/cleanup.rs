@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 회차 삭제, 쓰지 않는 데이터 정리, `latest` 켜기·끄기, 목록 압축 테스트. 임시 폴더만 사용한다.
 

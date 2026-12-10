@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 파일별 (수정 시각, 크기, 해시) 기록을 보관소에 저장한다.
 //!

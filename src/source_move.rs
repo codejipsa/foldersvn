@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-03: 등록된 원본 폴더를 다른 위치로 옮긴다(잘라내기). 백업 데이터와 회차는 그대로 이어진다.
 //!

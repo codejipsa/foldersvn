@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;

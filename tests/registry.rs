@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 등록 목록 테스트. 홈 폴더를 임시 폴더로 바꿔 실제 목록은 건드리지 않는다. 환경 변수를 바꾸므로
 //! 이 파일에는 테스트를 하나만 둔다.

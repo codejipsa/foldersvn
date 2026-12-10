@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 최초 확정: 첫 스냅샷에서 불필요한 파일을 빼고 자동 백업을 시작한다.
 

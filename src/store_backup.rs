@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 보관소 백업: 보관소 전체를 사용자가 고른 폴더에 정해진 일정으로 복사한다.
 //!

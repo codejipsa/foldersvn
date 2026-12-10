@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-08: 화면·알림·오류 문구의 언어. 기본은 한국어이고, 프로그램이 시작할 때 정한다.
 

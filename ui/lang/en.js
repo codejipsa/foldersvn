@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 // 2026-12-08: 영어 사전. 키는 화면의 한국어 문구, 값은 영어. 자리표시자 {name} 은 그대로 둔다.
 window.I18N_EN = Object.assign(window.I18N_EN || {}, {

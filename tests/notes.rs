@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 메모, 회차 메모, 중요 표시 테스트. 임시 폴더만 사용한다.
 

@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 앱을 다시 켠 뒤에도 바뀐 파일만 읽는지 확인한다. 임시 폴더만 사용한다.
 //!

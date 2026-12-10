@@ -1,4 +1,5 @@
 // Copyright 2026 코드집사 (codejipsa)
+// https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
 //! 2026-12-03: 윈도우 알림. 스냅샷 저장, 실패, 일정에 따른 보관소 백업 결과에 쓴다.
 //!
