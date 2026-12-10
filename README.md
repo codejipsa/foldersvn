@@ -2,7 +2,9 @@
 
 **English** | [한국어](README.ko.md)
 
-> **Automatic folder snapshots that work completely offline. Built for air-gapped and cloud-restricted environments.**
+> **Your AI coding agent broke the project? Roll the folder back in one click, without spending a single token.**
+>
+> Automatic folder snapshots for Windows. Works with Claude Code, Codex, Cursor or any other tool, completely offline.
 >
 > ⬇️ **[Download for Windows (latest release)](https://github.com/codejipsa/foldersvn/releases/latest)**
 
@@ -15,6 +17,7 @@ It never connects to the internet. All data stays on this PC and in a storage fo
 
 ## When to use it
 
+- When Claude Code, Codex or another AI agent edits the wrong files, and asking it to undo the damage would cost more tokens (and more mistakes)
 - Folders where Git is too much hassle: documents, design files, configuration files, old in-house projects
 - Projects that already use Git, when you also want to keep what changed between commits, files caught by `.gitignore`, and large binaries
 - When a file was deleted or overwritten by mistake and you want yesterday's version back
