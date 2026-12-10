@@ -111,9 +111,104 @@ impl ProjectLink {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        // 2026-12-10: 숨김·시스템 속성이 걸린 파일 위로는 이름 바꾸기가 거부될 수 있어 속성을 먼저 푼다.
+        if path.exists() {
+            let _ = set_link_hidden(&path, false);
+        }
         // 프로젝트 폴더 안이므로 스냅샷과 감시에서 빠지는 임시 이름을 쓴다.
-        durable::write_with_tmp(&path, &crate::repo::temp_path(&path), &serde_json::to_vec_pretty(self)?)
+        durable::write_with_tmp(&path, &crate::repo::temp_path(&path), &serde_json::to_vec_pretty(self)?)?;
+        let _ = set_link_hidden(&path, true);
+        Ok(())
     }
+
+    /// 2026-12-10: 연결 파일에 숨김·시스템 속성을 건다. 이미 걸려 있으면 아무것도 하지 않는다.
+    pub fn hide(project_root: &Path) {
+        let _ = set_link_hidden(&Self::path_in(project_root), true);
+    }
+}
+
+/// 2026-12-10: 숨김과 시스템 속성을 함께 걸어 탐색기의 "숨긴 항목 표시"를 켜도 보이지 않게 한다.
+#[cfg(windows)]
+pub fn set_link_hidden(path: &Path, hidden: bool) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM, GetFileAttributesW,
+        INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let flags = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    // 2026-12-10: `wide` 는 0 으로 끝나는 UTF-16 경로이며 호출 동안 살아 있다.
+    let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attrs == INVALID_FILE_ATTRIBUTES {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut next = if hidden { attrs | flags } else { attrs & !flags };
+    if next == attrs {
+        return Ok(());
+    }
+    if next == 0 {
+        next = FILE_ATTRIBUTE_NORMAL;
+    }
+    // 2026-12-10: `wide` 는 위와 같이 호출 동안 살아 있다.
+    if unsafe { SetFileAttributesW(wide.as_ptr(), next) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_link_hidden(_path: &Path, _hidden: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// 2026-12-10: 등록된 폴더에서 연결 파일이 없어졌을 때 다시 만들 이력을 찾는다. `central_root` 에서
+/// 원본 경로가 `project_root` 인 이력이 하나뿐이고, 다른 등록 폴더가 그 이력을 쓰고 있지 않을 때만
+/// 돌려준다. 여럿이면 잘못 연결할 수 있으므로 고르지 않는다.
+pub fn find_lost_link(
+    project_root: &Path,
+    central_root: &Path,
+    registered: &[PathBuf],
+) -> Result<Option<ProjectLink>> {
+    if !is_central_root(central_root) {
+        return Ok(None);
+    }
+    let matches: Vec<CentralProjectMeta> = scan_central_projects(central_root)?
+        .into_iter()
+        .filter(|meta| {
+            fs::canonicalize(&meta.source_path).is_ok_and(|p| p == project_root)
+                && storage_exists(&project_dir(central_root, &meta.id))
+        })
+        .collect();
+    let [meta] = &matches[..] else {
+        return Ok(None);
+    };
+    let used = registered.iter().filter(|p| p.as_path() != project_root).any(|p| {
+        ProjectLink::load(p).ok().flatten().is_some_and(|link| link.project_id == meta.id)
+    });
+    if used {
+        return Ok(None);
+    }
+    Ok(Some(ProjectLink {
+        project_id: meta.id.clone(),
+        central_root: central_root.to_path_buf(),
+    }))
+}
+
+/// 2026-12-10: 등록된 폴더의 연결 파일이 없어졌으면 지금 보관소에서 찾아 다시 만든다.
+/// 등록되지 않은 폴더는 건드리지 않는다. 다시 만들었으면 true.
+pub fn repair_lost_link(project_root: &Path) -> Result<bool> {
+    let registered = crate::registry::Registry::load()?.projects;
+    if !registered.iter().any(|p| p == project_root) {
+        return Ok(false);
+    }
+    let Some(central_root) = CentralConfig::load()?.central_root else {
+        return Ok(false);
+    };
+    let Some(link) = find_lost_link(project_root, &central_root, &registered)? else {
+        return Ok(false);
+    };
+    link.save(project_root)?;
+    Ok(true)
 }
 
 // ---------- 중앙 저장소 메타 (central.json) ----------

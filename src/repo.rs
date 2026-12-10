@@ -412,8 +412,15 @@ impl Repo {
         // 하위 호환: 과거 .aisvn/ 또는 .aisvn-link 가 남아있으면 새 이름으로 자동 이전
         migrate_legacy_names(&root);
 
+        // 2026-12-10: 등록된 폴더에서 연결 파일이 없어졌으면 보관소에서 찾아 다시 만든다.
+        let link_path = ProjectLink::path_in(&root);
+        if !link_path.exists() && !root.join(FOLDERSVN_DIR).exists() {
+            let _ = crate::central::repair_lost_link(&root);
+        }
+
         // 1) 중앙 모드: `.foldersvn-link` 가 있으면 그쪽을 storage_root 로 사용.
         if let Some(link) = ProjectLink::load(&root)? {
+            ProjectLink::hide(&root);
             let storage = project_dir(&link.central_root, &link.project_id);
             if !storage.exists() {
                 return Err(anyhow!("{}", crate::tr!(

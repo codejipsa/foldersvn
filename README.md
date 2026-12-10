@@ -124,7 +124,7 @@ powershell -ExecutionPolicy Bypass -File packaging\make-zip.ps1
 | Storage folder (set in settings) | Snapshots, file contents, notes, schedules |
 | `%USERPROFILE%\.foldersvn\registry.json` | List of registered projects |
 | `%APPDATA%\foldersvn\` | App settings, language, project colors and stages |
-| `.foldersvn-link` in each project folder | A small file pointing to the project in storage |
+| `.foldersvn-link` in each project folder | A small hidden file pointing to the project in storage. Recreated automatically if deleted |
 
 Uninstalling leaves the storage folder in place. Reinstall, choose the same storage folder, and continue where you left off.
 

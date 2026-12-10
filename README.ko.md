@@ -124,7 +124,7 @@ powershell -ExecutionPolicy Bypass -File packaging\make-zip.ps1
 | 보관소 폴더 (설정에서 지정) | 회차, 파일 내용, 메모, 일정 |
 | `%USERPROFILE%\.foldersvn\registry.json` | 등록한 프로젝트 목록 |
 | `%APPDATA%\foldersvn\` | 프로그램 설정, 화면 언어, 프로젝트 색과 단계 |
-| 각 프로젝트 폴더의 `.foldersvn-link` | 이 폴더가 보관소의 어느 프로젝트인지 가리키는 작은 파일 |
+| 각 프로젝트 폴더의 `.foldersvn-link` | 이 폴더가 보관소의 어느 프로젝트인지 가리키는 작은 숨김 파일. 지워지면 자동으로 다시 만듦 |
 
 프로그램을 지워도 보관소 폴더는 남습니다. 다시 설치한 뒤 같은 보관소를 고르면 이어서 쓸 수 있습니다.
 

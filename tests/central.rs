@@ -241,3 +241,95 @@ fn restore_from_central_rebuilds_working_copy() {
     let repo2 = Repo::open(&dest).expect("reopen restored");
     assert_eq!(repo2.snapshots.list().expect("list2"), vec![1, 2]);
 }
+
+/// 2026-12-10: 숨김·시스템 속성이 걸린 연결 파일도 다시 쓰고 지울 수 있어야 한다.
+#[cfg(windows)]
+#[test]
+fn hidden_link_can_be_rewritten_and_removed() {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN_SYSTEM: u32 = 0x2 | 0x4;
+    let project_wd = Workdir::new("hide-proj");
+    let central_wd = Workdir::new("hide-hub");
+    write(project_wd.path(), "a.txt", "A\n");
+    let repo = Repo::init_central(project_wd.path(), central_wd.path(), "p").expect("init");
+    drop(repo);
+    let root = fs::canonicalize(project_wd.path()).unwrap();
+    let path = ProjectLink::path_in(&root);
+    let attrs = fs::metadata(&path).unwrap().file_attributes();
+    assert_eq!(attrs & HIDDEN_SYSTEM, HIDDEN_SYSTEM, "숨김·시스템 속성이 없음");
+
+    let link = ProjectLink::load(&root).unwrap().unwrap();
+    link.save(&root).expect("숨긴 파일 위에 다시 쓰기");
+    let attrs = fs::metadata(&path).unwrap().file_attributes();
+    assert_eq!(attrs & HIDDEN_SYSTEM, HIDDEN_SYSTEM);
+    assert!(Repo::open(&root).is_ok());
+    fs::remove_file(&path).expect("숨긴 파일 지우기");
+}
+
+/// 2026-12-10: 속성 없이 남아 있던 연결 파일은 열 때 숨긴다.
+#[cfg(windows)]
+#[test]
+fn existing_link_is_hidden_on_open() {
+    use std::os::windows::fs::MetadataExt;
+    let project_wd = Workdir::new("hide-open-proj");
+    let central_wd = Workdir::new("hide-open-hub");
+    write(project_wd.path(), "a.txt", "A\n");
+    drop(Repo::init_central(project_wd.path(), central_wd.path(), "p").expect("init"));
+    let root = fs::canonicalize(project_wd.path()).unwrap();
+    let path = ProjectLink::path_in(&root);
+    foldersvn::central::set_link_hidden(&path, false).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x6, 0);
+    drop(Repo::open(&root).expect("open"));
+    assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x6, 0x6);
+}
+
+/// 2026-12-10: 연결 파일이 없어진 등록 폴더는 원본 경로가 같은 이력 하나에 다시 연결한다.
+#[test]
+fn lost_link_is_found_by_source_path() {
+    use foldersvn::central::find_lost_link;
+    let project_wd = Workdir::new("lost-proj");
+    let other_wd = Workdir::new("lost-other");
+    let central_wd = Workdir::new("lost-hub");
+    write(project_wd.path(), "a.txt", "A\n");
+    write(other_wd.path(), "b.txt", "B\n");
+    let repo = Repo::init_central(project_wd.path(), central_wd.path(), "p").expect("init");
+    repo.create_snapshot("v1").expect("snap");
+    drop(repo);
+    drop(Repo::init_central(other_wd.path(), central_wd.path(), "o").expect("init other"));
+    let root = fs::canonicalize(project_wd.path()).unwrap();
+    let other = fs::canonicalize(other_wd.path()).unwrap();
+    let central = fs::canonicalize(central_wd.path()).unwrap();
+    let original = ProjectLink::load(&root).unwrap().unwrap();
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+
+    let registered = vec![root.clone(), other.clone()];
+    let found = find_lost_link(&root, &central, &registered).unwrap().expect("찾아야 함");
+    assert_eq!(found.project_id, original.project_id);
+    found.save(&root).unwrap();
+    let repo = Repo::open(&root).expect("다시 열림");
+    assert_eq!(repo.snapshots.list().unwrap(), vec![1]);
+    drop(repo);
+
+    // 다른 등록 폴더가 같은 이력을 쓰고 있으면 고르지 않는다.
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+    ProjectLink { project_id: original.project_id.clone(), central_root: central.clone() }
+        .save(&other)
+        .unwrap();
+    assert!(find_lost_link(&root, &central, &registered).unwrap().is_none());
+}
+
+/// 2026-12-10: 원본 경로가 같은 이력이 둘이면 자동으로 고르지 않는다.
+#[test]
+fn lost_link_with_two_candidates_is_not_guessed() {
+    use foldersvn::central::find_lost_link;
+    let project_wd = Workdir::new("dup-proj");
+    let central_wd = Workdir::new("dup-hub");
+    write(project_wd.path(), "a.txt", "A\n");
+    drop(Repo::init_central(project_wd.path(), central_wd.path(), "p").expect("init"));
+    let root = fs::canonicalize(project_wd.path()).unwrap();
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+    drop(Repo::init_central(project_wd.path(), central_wd.path(), "p2").expect("init again"));
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+    let central = fs::canonicalize(central_wd.path()).unwrap();
+    assert!(find_lost_link(&root, &central, &[root.clone()]).unwrap().is_none());
+}
