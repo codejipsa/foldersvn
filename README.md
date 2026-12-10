@@ -20,6 +20,7 @@ It never connects to the internet. All data stays on this PC and in a storage fo
 - When Claude Code, Codex or another AI agent edits the wrong files, and asking it to undo the damage would cost more tokens (and more mistakes)
 - When a document gets corrupted while saving, including DRM-protected office files. Every save becomes a snapshot, so you get back the version saved right before it broke. Any file type works: photos, documents, code
 - Photo studios: when a client's photo is deleted by mistake or an edited version overwrites the original. Nothing is uploaded anywhere, so client photos never leave this PC and your own drives
+- Shared PCs: lock the app with a PIN so nobody else can roll back and wipe out someone's work
 - Folders where Git is too much hassle: documents, design files, configuration files, old in-house projects
 - Projects that already use Git, when you also want to keep what changed between commits, files caught by `.gitignore`, and large binaries
 - When a file was deleted or overwritten by mistake and you want yesterday's version back
