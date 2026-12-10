@@ -1,6 +1,6 @@
 [package]
 name = "foldersvn"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "폴더 자동 백업·복구 (CLI + 핵심 라이브러리)"
 license = "Apache-2.0"

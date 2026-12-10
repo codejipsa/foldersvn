@@ -161,33 +161,43 @@ pub fn set_link_hidden(_path: &Path, _hidden: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 2026-12-10: 등록된 폴더에서 연결 파일이 없어졌을 때 다시 만들 이력을 찾는다. `central_root` 에서
-/// 원본 경로가 `project_root` 인 이력이 하나뿐이고, 다른 등록 폴더가 그 이력을 쓰고 있지 않을 때만
+/// 2026-12-10: `central_root` 에서 원본 경로가 `project_root` 이고 데이터가 남아 있으며, 다른 등록
+/// 폴더가 쓰고 있지 않은 이력. 최근에 만든 것부터 돌려준다.
+pub fn previous_histories(
+    project_root: &Path,
+    central_root: &Path,
+    registered: &[PathBuf],
+) -> Result<Vec<CentralProjectMeta>> {
+    if !is_central_root(central_root) {
+        return Ok(Vec::new());
+    }
+    let used: Vec<String> = registered
+        .iter()
+        .filter(|p| p.as_path() != project_root)
+        .filter_map(|p| ProjectLink::load(p).ok().flatten())
+        .map(|link| link.project_id)
+        .collect();
+    Ok(scan_central_projects(central_root)?
+        .into_iter()
+        .filter(|meta| {
+            fs::canonicalize(&meta.source_path).is_ok_and(|p| p == project_root)
+                && storage_exists(&project_dir(central_root, &meta.id))
+                && !used.contains(&meta.id)
+        })
+        .collect())
+}
+
+/// 2026-12-10: 등록된 폴더에서 연결 파일이 없어졌을 때 다시 만들 이력을 찾는다. 후보가 하나뿐일 때만
 /// 돌려준다. 여럿이면 잘못 연결할 수 있으므로 고르지 않는다.
 pub fn find_lost_link(
     project_root: &Path,
     central_root: &Path,
     registered: &[PathBuf],
 ) -> Result<Option<ProjectLink>> {
-    if !is_central_root(central_root) {
-        return Ok(None);
-    }
-    let matches: Vec<CentralProjectMeta> = scan_central_projects(central_root)?
-        .into_iter()
-        .filter(|meta| {
-            fs::canonicalize(&meta.source_path).is_ok_and(|p| p == project_root)
-                && storage_exists(&project_dir(central_root, &meta.id))
-        })
-        .collect();
-    let [meta] = &matches[..] else {
+    let found = previous_histories(project_root, central_root, registered)?;
+    let [meta] = &found[..] else {
         return Ok(None);
     };
-    let used = registered.iter().filter(|p| p.as_path() != project_root).any(|p| {
-        ProjectLink::load(p).ok().flatten().is_some_and(|link| link.project_id == meta.id)
-    });
-    if used {
-        return Ok(None);
-    }
     Ok(Some(ProjectLink {
         project_id: meta.id.clone(),
         central_root: central_root.to_path_buf(),

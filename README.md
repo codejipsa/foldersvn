@@ -27,6 +27,7 @@ It never connects to the internet. All data stays on this PC and in a storage fo
 - Files that changed while the program was closed are compared and saved the next time it starts.
 - Identical files are stored only once. Contents are identified by their SHA-256 hash, so storage barely grows as snapshots pile up.
 - Choose folders and files to exclude. You can still keep selected files inside an excluded folder.
+- Lock and temporary files from Office (`~$report.xlsx`, `~WRL0001.tmp`, `ppt1A2B.tmp`) and LibreOffice (`.~lock.*#`) are never saved.
 
 **Restore**
 - Pick a snapshot and roll the whole folder back to that point. Undo and redo let you move back and forth afterwards.

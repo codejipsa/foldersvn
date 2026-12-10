@@ -3353,3 +3353,9 @@ button.small {
   font-size: 13px;
   cursor: pointer;
 }
+
+/* 2026-12-10: 다시 등록할 때 이어갈 이력 고르기 */
+.history-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 260px; overflow-y: auto; }
+.history-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border, #d6e0ee); border-radius: 6px; cursor: pointer; font-size: 13px; }
+.history-item input { margin-top: 3px; }
+.history-item .history-meta { display: block; color: var(--muted, #6b7a90); font-size: 12px; margin-top: 2px; }

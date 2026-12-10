@@ -28,6 +28,18 @@ pub const FOLDERSVN_DIR: &str = ".foldersvn";
 /// 스냅샷과 복원 대상에서 제외한다.
 const GENERATED_DIRS: [&str; 5] = [".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache"];
 
+/// 2026-12-10: 오피스 프로그램이 문서를 여는 동안 두는 잠금 파일과 저장할 때 잠깐 쓰는 임시 파일.
+/// `~$문서.xlsx`(엑셀·워드·파워포인트 잠금), `~WRL0001.tmp`(워드), `ppt1A2B.tmp`(파워포인트),
+/// `.~lock.문서#`(리브레오피스). 엑셀이 저장할 때 쓰는 확장자 없는 8글자 이름은 일반 파일과
+/// 구분할 수 없어 넣지 않는다.
+pub fn is_office_temp(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    name.starts_with("~$")
+        || (name.starts_with('~') && lower.ends_with(".tmp"))
+        || (lower.starts_with("ppt") && lower.ends_with(".tmp"))
+        || (name.starts_with(".~lock.") && name.ends_with('#'))
+}
+
 /// `latest/` 에 마지막으로 반영한 스냅샷을 기록하는 파일. `latest/` 와 같은 폴더에 둔다.
 const MIRROR_STATE_FILE: &str = "latest_state.json";
 
@@ -550,7 +562,11 @@ impl Repo {
 
     pub fn is_ignored_name(&self, name: &str) -> bool {
         // 중앙 저장소 포인터는 항상 무시 (레거시 config 하위호환).
-        if name == LINK_FILE || GENERATED_DIRS.contains(&name) || name.ends_with(TEMP_SUFFIX) {
+        if name == LINK_FILE
+            || GENERATED_DIRS.contains(&name)
+            || name.ends_with(TEMP_SUFFIX)
+            || is_office_temp(name)
+        {
             return true;
         }
         self.config.ignore.iter().any(|p| p == name)

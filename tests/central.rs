@@ -333,3 +333,35 @@ fn lost_link_with_two_candidates_is_not_guessed() {
     let central = fs::canonicalize(central_wd.path()).unwrap();
     assert!(find_lost_link(&root, &central, &[root.clone()]).unwrap().is_none());
 }
+
+/// 2026-12-10: 다시 등록할 때 고를 수 있는 이력은 원본 경로가 같고 다른 등록 폴더가 쓰지 않는 것만이다.
+#[test]
+fn previous_histories_lists_only_free_matches() {
+    use foldersvn::central::previous_histories;
+    let project_wd = Workdir::new("prev-proj");
+    let other_wd = Workdir::new("prev-other");
+    let central_wd = Workdir::new("prev-hub");
+    write(project_wd.path(), "a.txt", "A\n");
+    write(other_wd.path(), "b.txt", "B\n");
+    let root = fs::canonicalize(project_wd.path()).unwrap();
+    let other = fs::canonicalize(other_wd.path()).unwrap();
+    let central = fs::canonicalize(central_wd.path()).unwrap();
+    drop(Repo::init_central(&root, &central, "first").expect("init"));
+    let first = ProjectLink::load(&root).unwrap().unwrap();
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+    drop(Repo::init_central(&root, &central, "second").expect("init again"));
+    fs::remove_file(ProjectLink::path_in(&root)).unwrap();
+    drop(Repo::init_central(&other, &central, "other").expect("init other"));
+
+    let found = previous_histories(&root, &central, &[other.clone()]).unwrap();
+    assert_eq!(found.len(), 2, "같은 경로의 이력 둘");
+    assert!(found.iter().all(|m| m.display_name != "other"));
+
+    // 다른 등록 폴더가 쓰는 이력은 빠진다.
+    ProjectLink { project_id: first.project_id.clone(), central_root: central.clone() }
+        .save(&other)
+        .unwrap();
+    let found = previous_histories(&root, &central, &[other.clone()]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_ne!(found[0].id, first.project_id);
+}

@@ -761,4 +761,8 @@ window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "백업 제외|chip": "Excluded",
   "끄기|action": "Turn off",
   "일정|trigger": "Scheduled",
+  "이 폴더는 전에 등록했던 백업 이력이 보관소에 남아 있습니다. 이어갈까요?": "Storage still has the backup history from when this folder was registered before. Continue it?",
+  "이 폴더의 백업 이력이 보관소에 {n}개 남아 있습니다. 이어갈 이력을 고르거나 새로 시작하세요.": "Storage has {n} backup histories for this folder. Choose one to continue, or start fresh.",
+  "회차 {n}개 · 마지막 {last} · 처음 등록 {created}": "{n} snapshots · last {last} · first registered {created}",
+  "이어서 등록됨: {name}": "Registered, history continued: {name}",
 });

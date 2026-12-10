@@ -76,6 +76,7 @@ const AUTO_NOTES_EN = [
   [/^자동 스냅샷 \(다시 확인\)$/, () => "Auto snapshot (recheck)"],
   [/^수동 스냅샷$/, () => "Manual snapshot"],
   [/^초기 등록 스냅샷$/, () => "Initial snapshot at registration"],
+  [/^다시 등록 스냅샷$/, () => "Snapshot at re-registration"],
   [/^오프라인 중 변경 자동 감지$/, () => "Changes detected while the app was off"],
   [/^정밀 검사로 변경 감지$/, () => "Changes found by full scan"],
   [/^변경 확인으로 감지$/, () => "Changes found by check"],
@@ -2316,9 +2317,23 @@ async function addProject() {
     if (!picked) return;
     const pathAtStart = state.selectedPath;
     const viewAtStart = state.view;
+    // 2026-12-10: 보관소에 이 폴더의 예전 이력이 있으면 이어갈지 묻는다.
+    let continueId = null;
+    let found = [];
+    try {
+      found = await invoke("find_previous_history", { path: picked });
+    } catch (_) {
+      found = [];
+    }
+    if (found.length) {
+      const choice = await askPreviousHistory(found);
+      if (choice === undefined) return;
+      continueId = choice;
+    }
     $btn.textContent = t("저장 중…");
-    const info = await invoke("register_project", { path: picked });
-    toast(t("등록됨: {name}", { name: info.name }));
+    const info = await invoke("register_project", { path: picked, continueId });
+    if (continueId) toast(t("이어서 등록됨: {name}", { name: info.name }));
+    else toast(t("등록됨: {name}", { name: info.name }));
     await refreshProjects();
     // 기다리는 동안 다른 화면으로 옮겼거나 창을 열었으면 화면을 바꾸지 않는다.
     const moved = state.selectedPath !== pathAtStart || state.view !== viewAtStart;
@@ -4474,6 +4489,7 @@ document.getElementById("btn-settings-reset").addEventListener("click", async ()
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (prevHistoryState.open) { closePreviousHistory(undefined); return; }
   if (!$taskPopup.classList.contains("hidden")) { minimizeTasks(); return; }
   if (centralChangeState.open) { closeCentralChange(); return; }
   if (ctxMenuEl) { closeCtxMenu(); return; }
@@ -7082,3 +7098,57 @@ async function syncLanguage() {
   await refreshBackupFailures();
   await notifyBackupFailure();
 })();
+
+// ---- 2026-12-10: 다시 등록할 때 예전 이력 이어가기 ----
+
+const $historyModal = document.getElementById("history-modal");
+const prevHistoryState = { open: false, resolve: null };
+
+/** 이어갈 이력의 id, 새로 시작이면 null, 취소면 undefined 를 돌려준다. */
+function askPreviousHistory(found) {
+  document.getElementById("history-summary").textContent = found.length === 1
+    ? t("이 폴더는 전에 등록했던 백업 이력이 보관소에 남아 있습니다. 이어갈까요?")
+    : t("이 폴더의 백업 이력이 보관소에 {n}개 남아 있습니다. 이어갈 이력을 고르거나 새로 시작하세요.", { n: found.length });
+  const $list = document.getElementById("history-list");
+  $list.replaceChildren();
+  found.forEach((h, i) => {
+    const label = document.createElement("label");
+    label.className = "history-item";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "history-pick";
+    radio.value = h.id;
+    radio.checked = i === 0;
+    const text = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = h.name;
+    name.setAttribute("data-i18n-skip", "");
+    const meta = document.createElement("span");
+    meta.className = "history-meta";
+    meta.textContent = t("회차 {n}개 · 마지막 {last} · 처음 등록 {created}", { n: h.snapshots, last: h.last_time || t("없음"), created: h.created_at });
+    text.append(name, meta);
+    label.append(radio, text);
+    $list.append(label);
+  });
+  prevHistoryState.open = true;
+  $historyModal.classList.remove("hidden");
+  $historyModal.setAttribute("aria-hidden", "false");
+  return new Promise((resolve) => { prevHistoryState.resolve = resolve; });
+}
+
+function closePreviousHistory(result) {
+  if (!prevHistoryState.open) return;
+  prevHistoryState.open = false;
+  $historyModal.classList.add("hidden");
+  $historyModal.setAttribute("aria-hidden", "true");
+  const resolve = prevHistoryState.resolve;
+  prevHistoryState.resolve = null;
+  if (resolve) resolve(result);
+}
+
+document.getElementById("btn-history-cancel").addEventListener("click", () => closePreviousHistory(undefined));
+document.getElementById("btn-history-fresh").addEventListener("click", () => closePreviousHistory(null));
+document.getElementById("btn-history-continue").addEventListener("click", () => {
+  const picked = document.querySelector('#history-list input[name="history-pick"]:checked');
+  closePreviousHistory(picked ? picked.value : undefined);
+});

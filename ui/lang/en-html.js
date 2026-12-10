@@ -252,4 +252,7 @@ window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "다음부터 묻지 않고 이 방식으로 (설정에서 바꿀 수 있습니다)": "Do not ask again; use this choice (can be changed in Settings)",
   "이번엔 건너뛰기": "Skip this time",
   "잠금 번호": "PIN",
+  "예전 백업 이력이 있습니다": "Previous backup history found",
+  "이어가면 예전 회차를 그대로 보고 롤백할 수 있고, 지금 상태가 다음 회차로 저장됩니다. 새로 시작해도 예전 이력은 지우지 않고 보관소에 남겨 둡니다.": "If you continue, you can see and roll back to the old snapshots, and the current state is saved as the next snapshot. If you start fresh, the old history stays in storage and is not deleted.",
+  "이어가기": "Continue",
 });

@@ -707,11 +707,58 @@ async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
     rx.await.ok().flatten()
 }
 
+/// 2026-12-10: 등록하려는 폴더가 예전에 쓰던 보관소 이력.
+#[derive(Serialize)]
+struct PreviousHistory {
+    id: String,
+    name: String,
+    created_at: String,
+    snapshots: usize,
+    last_time: Option<String>,
+}
+
+/// 2026-12-10: 연결 파일 없이 다시 등록하는 폴더에 이어갈 수 있는 보관소 이력을 찾는다.
+#[tauri::command(async)]
+fn find_previous_history(path: String) -> Result<Vec<PreviousHistory>, String> {
+    let canon = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if canon.join(FOLDERSVN_DIR).exists() || ProjectLink::path_in(&canon).exists() {
+        return Ok(Vec::new());
+    }
+    let Some(root) = configured_root()? else {
+        return Ok(Vec::new());
+    };
+    let registered = Registry::load().map_err(|e| e.to_string())?.projects;
+    if registered.contains(&canon) {
+        return Ok(Vec::new());
+    }
+    let found = central::previous_histories(&canon, &root, &registered).map_err(|e| format!("{e:#}"))?;
+    Ok(found
+        .into_iter()
+        .map(|meta| {
+            let store = SnapshotStore::new(central::project_dir(&root, &meta.id).join("snapshots"));
+            let snapshots = store.list().map(|ids| ids.len()).unwrap_or(0);
+            let last_time = store
+                .latest()
+                .ok()
+                .flatten()
+                .map(|snap| snap.timestamp.format("%Y-%m-%d %H:%M").to_string());
+            PreviousHistory {
+                id: meta.id,
+                name: meta.display_name,
+                created_at: meta.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                snapshots,
+                last_time,
+            }
+        })
+        .collect())
+}
+
 #[tauri::command(async)]
 fn register_project(
     app: tauri::AppHandle,
     watchers: tauri::State<'_, Watchers>,
     path: String,
+    continue_id: Option<String>,
 ) -> Result<ProjectInfo, String> {
     let _task = watchers.begin_task()?;
     let canon = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
@@ -723,7 +770,19 @@ fn register_project(
     // 중앙 저장소가 지정되어 있고 이 폴더가 아직 초기화 전이면 중앙 모드로 신규 생성.
     let has_legacy = canon.join(FOLDERSVN_DIR).exists();
     let has_link = ProjectLink::path_in(&canon).exists();
-    if !has_legacy && !has_link {
+    let continuing = continue_id.is_some();
+    if let (false, false, Some(id)) = (has_legacy, has_link, continue_id) {
+        // 2026-12-10: 고른 이력이 지금도 이어갈 수 있는 후보인지 다시 확인한 뒤 연결 파일만 만든다.
+        let root = configured_root()?.ok_or_else(|| lang::pick("보관소가 정해져 있지 않습니다.", "No storage folder is set.").to_string())?;
+        let registered = Registry::load().map_err(|e| e.to_string())?.projects;
+        let found = central::previous_histories(&canon, &root, &registered).map_err(|e| format!("{e:#}"))?;
+        if !found.iter().any(|meta| meta.id == id) {
+            return Err(lang::pick("이어갈 이력을 찾지 못했습니다. 다시 시도하세요.", "The history to continue was not found. Try again.").into());
+        }
+        ProjectLink { project_id: id, central_root: root }
+            .save(&canon)
+            .map_err(|e| format!("{e:#}"))?;
+    } else if !has_legacy && !has_link {
         match configured_root()? {
             Some(root) => {
                 let display = canon
@@ -744,7 +803,7 @@ fn register_project(
     // 등록 시 첫 스냅샷 자동 생성 (파일이 있으면)
     let first = Repo::open(&canon).and_then(|repo| {
         with_progress(&app, task_title(&path, lang::pick("첫 스냅샷", "First snapshot")), || {
-            repo.create_auto_snapshot("초기 등록 스냅샷")
+            repo.create_auto_snapshot(if continuing { "다시 등록 스냅샷" } else { "초기 등록 스냅샷" })
         })
     });
     watchers.sync(&app);
@@ -4478,6 +4537,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_projects,
             get_pending_changes,
+            find_previous_history,
             register_project,
             unregister_project,
             plan_source_move,
