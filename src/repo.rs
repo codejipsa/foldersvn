@@ -418,6 +418,26 @@ impl Repo {
         Ok(())
     }
 
+    /// 2026-12-10: 회차의 파일 하나를 `dir` 아래 새 폴더에 원래 이름으로 꺼내고 읽기 전용으로 둔다.
+    /// 원본 폴더와 보관소는 바꾸지 않는다. 데이터가 손상됐으면 만든 파일을 지우고 실패한다.
+    pub fn extract_snapshot_file(&self, snapshot_id: u64, rel: &str, dir: &Path) -> Result<PathBuf> {
+        let snap = self.snapshots.load(snapshot_id)?;
+        let hash = snap
+            .files
+            .get(rel)
+            .ok_or_else(|| anyhow!("{}", crate::tr!("#{snapshot_id} 회차에 이 파일이 없습니다: {rel}", "Snapshot #{snapshot_id} does not have this file: {rel}")))?;
+        let name = rel.rsplit('/').next().filter(|n| !n.is_empty() && !n.contains(['\\', ':']))
+            .ok_or_else(|| anyhow!("{}", crate::tr!("파일 이름이 올바르지 않습니다: {rel}", "Invalid file name: {rel}")))?;
+        let folder = dir.join(format!("{snapshot_id}-{}", &crate::central::new_project_id()[..8]));
+        fs::create_dir_all(&folder).with_context(|| format!("mkdir {folder:?}"))?;
+        let dest = folder.join(name);
+        self.objects.copy_to(hash, &dest, |_| {})?;
+        let mut perms = fs::metadata(&dest)?.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&dest, perms)?;
+        Ok(dest)
+    }
+
     pub fn open(project_root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(project_root.as_ref())?;
 

@@ -765,4 +765,11 @@ window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "이 폴더의 백업 이력이 보관소에 {n}개 남아 있습니다. 이어갈 이력을 고르거나 새로 시작하세요.": "Storage has {n} backup histories for this folder. Choose one to continue, or start fresh.",
   "회차 {n}개 · 마지막 {last} · 처음 등록 {created}": "{n} snapshots · last {last} · first registered {created}",
   "이어서 등록됨: {name}": "Registered, history continued: {name}",
+  "여는 중입니다…": "Opening…",
+  "파일을 열지 못했습니다: {e}": "Could not open the file: {e}",
+  "이 회차 파일 열기 (#{id})": "Open file from this snapshot (#{id})",
+  "변경 전 파일 열기 (#{id})": "Open file before the change (#{id})",
+  "파일 열기": "Open file",
+  "종료합니다. 진행 중인 작업이 있으면 끝난 뒤 자동으로 종료됩니다.": "Quitting. If work is in progress, FolderSVN closes automatically when it finishes.",
+  "이 회차의 파일을 연결된 프로그램으로 읽기 전용으로 엽니다": "Opens this snapshot's file read-only in its default program",
 });

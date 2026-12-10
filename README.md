@@ -32,6 +32,7 @@ It never connects to the internet. All data stays on this PC and in a storage fo
 **Restore**
 - Pick a snapshot and roll the whole folder back to that point. Undo and redo let you move back and forth afterwards.
 - Pick only the files you need from the list of changed files and restore just those.
+- Double-click a document or image (Excel, Word, PowerPoint, PDF, HWP, ...) in a snapshot to open that version read-only, without restoring it.
 - Compare two snapshots and view line-by-line differences in file contents.
 - Protect files that must never be rolled back, such as production settings or license files, with "restore protection".
 

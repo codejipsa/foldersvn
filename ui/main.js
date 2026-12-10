@@ -2235,6 +2235,40 @@ const NO_COMPARE_EXT = new Set([
   "mp3", "mp4", "avi", "mov", "wav", "wmv", "mkv", "ttf", "otf", "woff", "woff2", "eot",
 ]);
 
+// 2026-12-10: 회차에서 꺼내 연결된 프로그램으로 여는 형식. 서버 쪽 목록과 같게 둔다.
+const OPEN_EXT = new Set([
+  "xlsx", "xls", "xlsm", "xlsb", "csv", "pptx", "ppt", "pptm", "docx", "doc", "docm", "rtf",
+  "hwp", "hwpx", "pdf", "odt", "ods", "odp", "txt", "png", "jpg", "jpeg", "gif", "bmp", "webp",
+  "tif", "tiff",
+]);
+
+function canOpenFile(path) {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 && OPEN_EXT.has(name.slice(dot + 1));
+}
+
+// 2026-12-10: 회차의 파일을 읽기 전용 사본으로 연다. 원본과 보관소는 바꾸지 않는다.
+async function openSnapshotFile(snapshotId, path) {
+  toast(t("여는 중입니다…"));
+  try {
+    await invoke("open_snapshot_file", { projectPath: state.selectedPath, snapshotId, path });
+  } catch (e) {
+    toast(t("파일을 열지 못했습니다: {e}", { e: displayText(String(e)) }), true);
+  }
+}
+
+/** 삭제된 파일은 변경 전 회차, 그 밖에는 이 회차의 파일을 연다. */
+function openChangedFile(change) {
+  const { found } = historyState;
+  if (!found) return;
+  if (change.kind === "deleted") {
+    if (found.base_id !== null) openSnapshotFile(found.base_id, change.path);
+  } else {
+    openSnapshotFile(found.snapshot_id, change.path);
+  }
+}
+
 function canCompare(path) {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   const dot = name.lastIndexOf(".");
@@ -2293,8 +2327,12 @@ function buildChangeItem(change, maxSize) {
   row.append(sizes, sizeBar(change.after_size ?? change.before_size ?? 0, maxSize));
 
   const actions = scopeElement("span", "row-actions", "");
-  const view = actionButton(t("내용 보기"), "row-action", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
-  if (!comparable) {
+  const openable = !comparable && canOpenFile(change.path);
+  // 2026-12-10: 비교할 수 없는 문서는 내용 보기 대신 파일 열기 버튼을 둔다.
+  const view = openable
+    ? actionButton(t("파일 열기"), "row-action", () => openChangedFile(change), t("이 회차의 파일을 연결된 프로그램으로 읽기 전용으로 엽니다"))
+    : actionButton(t("내용 보기"), "row-action", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
+  if (!openable && !comparable) {
     view.disabled = true;
     view.title = t("내용 비교를 할 수 없는 형식입니다");
   }
@@ -2304,7 +2342,10 @@ function buildChangeItem(change, maxSize) {
   }
   actions.append(actionButton(t("이 회차로"), "row-action", () => openRollbackModal(found.snapshot_id, change.path), t("이 파일만 #{snapshot_id} 상태로 되돌립니다. 실행 전에 확인합니다.", { snapshot_id: found.snapshot_id })));
   row.append(actions);
-  row.addEventListener("dblclick", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
+  row.addEventListener("dblclick", () => {
+    if (openable) openChangedFile(change);
+    else openDiffIfComparable(found.snapshot_id, change.path, found.base_id);
+  });
   return row;
 }
 
@@ -4630,6 +4671,11 @@ listen("task-finished", (evt) => {
   renderTasks();
 });
 
+// 2026-12-10: 종료를 누른 뒤 꺼질 때까지 안내한다.
+listen("app-quitting", () => {
+  toast(t("종료합니다. 진행 중인 작업이 있으면 끝난 뒤 자동으로 종료됩니다."));
+});
+
 listen("quit-blocked", () => {
   toast(t("진행 중인 작업이 끝난 뒤 종료할 수 있습니다"), true);
 });
@@ -6496,6 +6542,11 @@ function openChangeMenu(e, change) {
     extra.push(canCompare(change.path)
       ? { label: t("내용 보기"), onClick: () => openDiff(found.snapshot_id, change.path, found.base_id) }
       : { label: t("내용 보기 (비교 불가 형식)"), disabled: true });
+    // 2026-12-10: 문서·이미지는 그 회차의 파일을 바로 열 수 있다.
+    if (canOpenFile(change.path)) {
+      if (change.kind !== "deleted") extra.push({ label: t("이 회차 파일 열기 (#{id})", { id: found.snapshot_id }), onClick: () => openSnapshotFile(found.snapshot_id, change.path) });
+      if (found.base_id !== null && change.kind !== "created") extra.push({ label: t("변경 전 파일 열기 (#{id})", { id: found.base_id }), onClick: () => openSnapshotFile(found.base_id, change.path) });
+    }
     extra.push("-");
     if (found.base_id !== null) {
       extra.push({ label: t("변경 전으로 (#{base_id})", { base_id: found.base_id }), onClick: () => openRollbackModal(found.base_id, change.path) });

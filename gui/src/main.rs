@@ -1768,6 +1768,72 @@ fn reveal(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 2026-12-10: 회차 파일을 열 때 꺼내 두는 폴더. 켤 때와 끌 때 비운다.
+fn open_copy_dir() -> PathBuf {
+    std::env::temp_dir().join("foldersvn-open")
+}
+
+/// 2026-12-10: 꺼내 둔 회차 파일을 지운다. 아직 열려 있어 지우지 못한 파일은 다음에 지운다.
+fn clear_open_copies() {
+    fn clear(dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => clear(&path),
+                Ok(_) => {
+                    if let Ok(md) = std::fs::metadata(&path) {
+                        let mut perms = md.permissions();
+                        #[allow(clippy::permissions_set_readonly_false)]
+                        perms.set_readonly(false);
+                        let _ = std::fs::set_permissions(&path, perms);
+                    }
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(_) => {}
+            }
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
+    clear(&open_copy_dir());
+}
+
+/// 2026-12-10: 회차에서 꺼내 바로 열 수 있는 형식. 실행 파일·스크립트·웹 문서는 넣지 않는다.
+const OPENABLE_EXT: &[&str] = &[
+    "xlsx", "xls", "xlsm", "xlsb", "csv", "pptx", "ppt", "pptm", "docx", "doc", "docm", "rtf",
+    "hwp", "hwpx", "pdf", "odt", "ods", "odp", "txt", "png", "jpg", "jpeg", "gif", "bmp", "webp",
+    "tif", "tiff",
+];
+
+fn is_openable(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name.rsplit_once('.').is_some_and(|(_, ext)| OPENABLE_EXT.contains(&ext))
+}
+
+/// 2026-12-10: 회차의 파일을 임시 폴더에 읽기 전용으로 꺼내 연결된 프로그램으로 연다.
+#[tauri::command(async)]
+fn open_snapshot_file(project_path: String, snapshot_id: u64, path: String) -> Result<(), String> {
+    if !is_openable(&path) {
+        return Err(lang::pick("이 형식은 바로 열 수 없습니다. 실행 파일이나 스크립트는 열지 않습니다.", "This file type cannot be opened directly. Programs and scripts are not opened.").into());
+    }
+    let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
+    let dest = repo
+        .extract_snapshot_file(snapshot_id, &path, &open_copy_dir())
+        .map_err(|e| format!("{e:#}"))?;
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.raw_arg(format!("\"{}\"", explorer_path(&dest)));
+    }
+    #[cfg(not(windows))]
+    command.arg(&dest);
+    command.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn open_in_explorer(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
@@ -2028,6 +2094,10 @@ fn scan_projects(projects: &[PathBuf]) -> ScanResult {
     let mut created = Vec::new();
     let mut failed = Vec::new();
     for p in projects {
+        // 2026-12-10: 종료를 누르면 남은 프로젝트는 다음에 켤 때 확인한다.
+        if is_quitting() {
+            break;
+        }
         let result = Repo::open(p)
             .and_then(|repo| repo.create_auto_snapshot("오프라인 중 변경 자동 감지"));
         match result {
@@ -4158,6 +4228,9 @@ impl Drop for TaskGuard<'_> {
 
 impl Watchers {
     fn begin_task(&self) -> Result<TaskGuard<'_>, String> {
+        if is_quitting() {
+            return Err(lang::pick("종료하는 중입니다.", "FolderSVN is quitting.").into());
+        }
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(lang::pick("다른 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.", "Another task is in progress. Try again after it finishes.").into());
         }
@@ -4440,24 +4513,43 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// 진행 중인 스냅샷과 복원이 끝난 뒤 종료한다. 등록이나 보관소 작업 중이면 창에 알린다.
+/// 2026-12-10: 종료를 시작했는지. 종료를 기다리는 동안에는 새 작업을 시작하지 않는다.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// 2026-12-10: 새 작업은 막고, 진행 중인 등록·보관소 작업·스냅샷·복원이 끝나면 종료한다.
+/// 다시 누르면 같은 안내만 보인다.
 fn request_quit(app: &tauri::AppHandle) {
-    if app.state::<Watchers>().busy.swap(true, Ordering::SeqCst) {
-        show_main_window(app);
-        let _ = app.emit("quit-blocked", ());
+    let _ = app.emit("app-quitting", ());
+    if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
+    // 2026-12-10: 곧바로 꺼지지 않으면 창을 띄워 작업이 끝나기를 기다린다고 알린다.
+    let notice = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(800));
+        show_main_window(&notice);
+        let _ = notice.emit("app-quitting", ());
+    });
     // 스냅샷이 끝나기를 기다리는 동안 화면이 멈추지 않도록 별도 스레드에서 처리한다.
     let app = app.clone();
     std::thread::spawn(move || {
         let watchers = app.state::<Watchers>();
         // 백업은 복사 중인 파일까지만 끝내고 멈춘다. 다음에 실행하면 이어서 한다.
         app.state::<StoreBackupTask>().cancel.store(true, Ordering::SeqCst);
-        // 진행 중인 복원이 끝나기 전에 프로세스가 종료되면 파일이 일부만 복원될 수 있다.
-        // 기다리는 동안 새 작업은 시작하지 않는다.
+        // 새 스냅샷과 복원은 시작하지 않는다.
         watchers.writer_waiting.store(true, Ordering::SeqCst);
+        // 진행 중인 등록·보관소 작업이 끝나기를 기다린다.
+        while watchers.busy.swap(true, Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        // 진행 중인 복원이 끝나기 전에 프로세스가 종료되면 파일이 일부만 복원될 수 있다.
         let _operations = watchers.operations.write().unwrap_or_else(|e| e.into_inner());
         watchers.stop_and_wait();
+        clear_open_copies();
         app.exit(0);
     });
 }
@@ -4625,6 +4717,7 @@ fn main() {
             set_excluded,
             get_file_diff,
             open_in_explorer,
+            open_snapshot_file,
             open_folder,
             open_project_item,
             get_calendar_data,
@@ -4640,6 +4733,8 @@ fn main() {
             get_project_calendar,
         ])
         .setup(|app| {
+            // 2026-12-10: 지난번에 꺼내 둔 회차 파일을 정리한다.
+            std::thread::spawn(clear_open_copies);
             // 트레이를 만들지 못해도 앱은 실행한다. 이때 창을 닫으면 앱이 종료된다.
             let has_tray = match create_tray(app.handle()) {
                 Ok(()) => true,
