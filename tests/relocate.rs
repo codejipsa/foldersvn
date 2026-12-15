@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 중앙 저장소 변경 테스트. 전역 설정과 레지스트리는 건드리지 않고 임시 폴더만 사용한다.
+//! Central storage relocation tests. Uses temp folders only; global settings and the registry are not touched.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ impl Drop for Workdir {
     }
 }
 
-/// 스냅샷 2개(v1, v2)가 있는 프로젝트를 만들고 ID 를 반환한다.
+/// Creates a project with two snapshots (v1, v2) and returns its ID.
 fn project_with_history(project: &Path, central: &Path) -> String {
     fs::write(project.join("a.txt"), "v1").unwrap();
     let repo = Repo::init_central(project, central, "p").unwrap();

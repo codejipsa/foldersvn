@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 여러 파일을 동시에 읽고 저장할 때의 테스트. 임시 폴더만 사용한다.
+//! Tests for reading and saving many files concurrently. Uses only temporary folders.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -49,7 +49,7 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// 같은 내용의 파일이 많으면 같은 백업 데이터를 여러 스레드가 동시에 저장한다.
+/// With many identical files, several threads save the same backup data concurrently.
 #[test]
 fn identical_files_saved_at_the_same_time() {
     let w = Workdir::new("same");
@@ -108,7 +108,7 @@ fn progress_counts_every_file_once() {
     }
 }
 
-/// 잠긴 파일이 섞여 있어도 나머지는 처리하고, 실패한 파일만 알린 뒤 다음에 다시 시도한다.
+/// Locked files are mixed in: the rest are processed, only failed files are reported, and they are retried next time.
 #[cfg(windows)]
 #[test]
 fn unreadable_file_among_many() {

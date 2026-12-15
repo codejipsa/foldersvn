@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 손상된 백업, 잠긴 파일, 저장되지 않은 파일이 있을 때의 복원 테스트. 임시 폴더만 사용한다.
+//! Restore tests with damaged backups, locked files and unsaved files. Uses temp folders only.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +51,7 @@ fn blob(repo: &Repo, snapshot: u64, rel: &str) -> PathBuf {
         .join(&hash[2..])
 }
 
-/// #1: a, b, c / #2: a, b 수정, c 삭제, extra 추가
+/// #1: a, b, c / #2: a, b modified, c deleted, extra added
 fn two_snapshots(root: &Path) -> Repo {
     for name in ["a.txt", "b.txt", "c.txt"] {
         write(root, name, &format!("{name} v1"));
@@ -78,12 +78,12 @@ fn damaged_or_missing_blob_changes_nothing() {
     for missing in [false, true] {
         let w = Workdir::new(if missing { "missing" } else { "damaged" });
         let repo = two_snapshots(&w.0);
-        // 마지막에 처리되는 파일이 손상돼도 앞의 파일을 바꾸기 전에 멈춰야 한다.
+        // Even if the last processed file is damaged, it must stop before changing earlier files.
         let target = blob(&repo, 1, "c.txt");
         if missing {
             fs::remove_file(&target).unwrap();
         } else {
-            fs::write(&target, "c.txt vX").unwrap(); // 크기는 같고 내용만 다르다.
+            fs::write(&target, "c.txt vX").unwrap(); // same size, different content.
         }
 
         let error = repo.rollback_with_autosave(1).unwrap_err().to_string();
@@ -93,7 +93,7 @@ fn damaged_or_missing_blob_changes_nothing() {
         assert_second_state(&w.0);
         assert!(!repo.restore_status().unwrap().can_undo);
 
-        // 손상된 데이터를 쓰지 않는 파일만 고르면 복원할 수 있다.
+        // Selecting only files that do not use the damaged data allows restore.
         let outcome = repo
             .rollback_selected_with_autosave(1, vec!["a.txt".into()])
             .unwrap();
@@ -124,7 +124,7 @@ fn undo_and_redo_stop_on_damaged_blob() {
     assert!(repo.restore_status().unwrap().can_redo);
 }
 
-/// 같은 내용의 손상된 데이터가 이미 있어도, 복원 전의 현재 내용을 되살릴 수 있어야 한다.
+/// Even if damaged data with the same content already exists, the pre-restore content must be recoverable.
 #[test]
 fn damaged_blob_of_current_file_is_repaired_before_restore() {
     let w = Workdir::new("repair");
@@ -167,7 +167,7 @@ fn undo_and_redo_save_current_work_first() {
     );
 }
 
-/// 백업에서 제외된 파일은 자동 저장에 없으므로, 예전 스냅샷에 있더라도 덮어쓰면 안 된다.
+/// Files excluded from backup are not in the autosave, so they must not be overwritten even if an old snapshot has them.
 #[test]
 fn excluded_existing_file_is_not_overwritten() {
     let w = Workdir::new("excluded");
@@ -219,7 +219,7 @@ fn restore_does_not_write_through_junction() {
     fs::remove_dir_all(project.join("sub")).unwrap();
     write(&outside, "a.txt", "outside");
 
-    // mklink 는 `\\?\` 경로를 지원하지 않는다.
+    // mklink does not support `//?/` paths.
     let plain = |p: PathBuf| p.display().to_string().replace(r"\\?\", "");
     let status = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
@@ -263,7 +263,7 @@ mod locked {
         assert_eq!(read(&w.0, "a.txt"), "a.txt v1");
         assert_eq!(read(&w.0, "b.txt"), "b.txt v2");
         assert!(repo.rollback(1).is_err());
-        // 일부만 바뀐 상태로 다른 롤백을 하지 않고, 원인을 해결한 뒤 이어서 한다.
+        // Do not run another rollback while partially changed; resolve the cause first, then continue.
         assert!(repo.restore_status().unwrap().pending.is_some());
         assert!(repo.rollback_with_autosave(1).is_err());
 
@@ -290,7 +290,7 @@ mod locked {
         assert!(!repo.restore_status().unwrap().can_undo);
     }
 
-    /// 현재 상태를 저장하지 못하면 복원, 되돌리기, 다시하기를 실행하지 않는다.
+    /// If the current state cannot be saved, restore, undo and redo are not run.
     #[test]
     fn restore_does_not_run_when_current_state_cannot_be_saved() {
         let w = Workdir::new("unreadable");
@@ -320,7 +320,7 @@ mod locked {
         assert!(repo.restore_status().unwrap().can_redo);
     }
 
-    /// `latest` 의 파일이 잠겨 있어 지우지 못해도 다음 스냅샷에서 정리해야 한다.
+    /// Files in `latest` that are locked and cannot be deleted must be cleaned up on the next snapshot.
     #[test]
     fn locked_mirror_file_is_cleaned_up_later() {
         let w = Workdir::new("locked-mirror");
@@ -359,7 +359,7 @@ fn mirror_removes_stale_files_after_reopen() {
     assert!(!latest.join("gone.txt").exists());
     assert_eq!(read(&latest, "new/a.txt"), "a");
 
-    // 기록이 없으면(이전 버전의 보관소, 갱신 중단) 전체를 검사해 남은 파일을 정리한다.
+    // Without a record (storage folder from an older version, interrupted update), scan everything and clean up leftover files.
     fs::remove_file(&state).unwrap();
     write(&latest, "stale/old.txt", "stale");
     write(&latest, "keep.txt", "KEEP");
@@ -371,7 +371,7 @@ fn mirror_removes_stale_files_after_reopen() {
     assert!(state.exists());
 }
 
-/// 감시와 화면 작업은 서로 다른 `Repo` 를 쓴다. 번갈아 갱신해도 옛 내용이 남으면 안 된다.
+/// The watcher and the UI use separate `Repo` instances. Alternating updates must not leave stale content.
 #[test]
 fn mirror_stays_correct_across_instances() {
     let w = Workdir::new("instances");
@@ -414,7 +414,7 @@ fn disaster_restore_requires_empty_folder_and_valid_data() {
     assert!(Repo::restore_from_central(&central, &id, &dest).is_err());
     assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
 
-    // 실패한 뒤에도 링크가 남지 않아 같은 폴더에 다시 복원할 수 있다.
+    // No link remains after a failure, so a restore into the same folder can run again.
     fs::write(&target, "b").unwrap();
     Repo::restore_from_central(&central, &id, &dest).unwrap();
     assert_eq!((read(&dest, "a.txt"), read(&dest, "b.txt")), ("a".into(), "b".into()));

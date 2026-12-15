@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 앱을 다시 켠 뒤에도 바뀐 파일만 읽는지 확인한다. 임시 폴더만 사용한다.
+//! Checks that only changed files are read after the app restarts. Uses temporary folders only.
 //!
-//! 크기와 수정 시각을 그대로 두고 내용만 바꾼 파일은 기록을 쓰면 읽지 않으므로, 그 파일이
-//! 바뀐 것으로 나오는지로 기록을 썼는지 구분한다.
+//! A file whose content changes with size and mtime unchanged is not read when the record is used, so
+//! whether that file shows as changed tells whether the record was used.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ impl Drop for Workdir {
     }
 }
 
-/// 크기와 수정 시각은 그대로 두고 내용만 바꾼다.
+/// Changes only the content, keeping size and modification time.
 fn swap_content_silently(path: &Path, text: &str) {
     let before = fs::metadata(path).unwrap();
     assert_eq!(before.len(), text.len() as u64);
@@ -54,7 +54,7 @@ fn restart_reads_only_changed_files() {
     assert!(scan_cache::path_in(&storage).exists());
     drop(repo);
 
-    // 다시 켠 것과 같은 상태: 새로 연 Repo 는 메모리 기록이 비어 있다.
+    // Same as a restart: a newly opened Repo has an empty in-memory record.
     swap_content_silently(&root.join("src/b.txt"), "BBBB");
     fs::write(root.join("a.txt"), "changed a").unwrap();
     let repo = Repo::open(&root).unwrap();
@@ -63,7 +63,7 @@ fn restart_reads_only_changed_files() {
     assert_eq!(changed_paths(&repo, id), ["a.txt"]);
     drop(repo);
 
-    // 기록이 깨졌으면 모든 파일을 다시 읽는다.
+    // A corrupt record means every file is read again.
     fs::write(scan_cache::path_in(&storage), "broken").unwrap();
     let repo = Repo::open(&root).unwrap();
     let id = repo.create_auto_snapshot("3").unwrap().unwrap();
@@ -103,7 +103,7 @@ fn rollback_autosave_still_reads_everything() {
     repo.create_snapshot("2").unwrap();
     drop(repo);
 
-    // 롤백 직전 보존은 기록을 믿지 않고 모두 읽어, 조용히 바뀐 내용도 남긴다.
+    // Preservation before rollback reads everything without trusting the record, keeping silently changed content too.
     swap_content_silently(&root.join("a.txt"), "a333");
     let repo = Repo::open(&root).unwrap();
     let out = repo.rollback_with_autosave(1).unwrap();
@@ -128,7 +128,7 @@ fn precise_check_and_startup_setting() {
     repo.set_startup_check(true).unwrap();
     assert!(!repo.policy().unwrap().skip_startup_check);
 
-    // 기록을 쓰면 놓치는 변경도 정밀 검사는 잡는다.
+    // A thorough scan catches changes the record would miss.
     swap_content_silently(&root.join("a.txt"), "AAAA");
     assert_eq!(repo.create_auto_snapshot("x").unwrap(), None);
     repo.forget_scan_cache();
@@ -150,26 +150,26 @@ fn counts_are_remembered_and_not_run_twice_at_once() {
     repo.create_snapshot("1").unwrap();
     fs::write(root.join("new.txt"), "n").unwrap();
 
-    // 동시에 여러 번 세도 결과는 같다.
+    // Counting several times concurrently gives the same result.
     let counts: Vec<usize> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..4).map(|_| s.spawn(|| Repo::open(&root).unwrap().pending_change_count().unwrap())).collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     assert_eq!(counts, [1, 1, 1, 1]);
 
-    // 센 기록이 보관소에 남아, 다시 켜도 바뀌지 않은 파일은 읽지 않는다.
+    // The count record stays in the storage folder, so unchanged files are not read after a restart.
     let storage = repo.storage_root().to_path_buf();
     assert!(storage.join("status_cache.gz").exists());
     swap_content_silently(&root.join("f7.txt"), "XXXX");
     assert_eq!(Repo::open(&root).unwrap().pending_change_count().unwrap(), 1);
 
-    // 정밀 검사는 두 기록을 모두 버린다.
+    // A thorough scan discards both records.
     repo.forget_scan_cache();
     assert!(!storage.join("status_cache.gz").exists() && !scan_cache::path_in(&storage).exists());
     assert_eq!(repo.pending_change_count().unwrap(), 2);
 }
 
-/// 보관소에 저장된 기록을 처음 쓸 때는 직전 회차에 있던 데이터도 실제로 있는지 확인한다.
+/// The first use of a record stored in the storage folder checks that data of the previous snapshot actually exists.
 #[test]
 fn missing_data_behind_the_record_is_saved_again() {
     let w = Workdir::new("missing");
@@ -183,7 +183,7 @@ fn missing_data_behind_the_record_is_saved_again() {
     let storage = repo.storage_root().to_path_buf();
     drop(repo);
 
-    // 보관소 사본에서 일부 데이터가 빠진 상태.
+    // State where some data is missing from a copy of the storage folder.
     fs::remove_file(storage.join("objects").join(&hash[..2]).join(&hash[2..])).unwrap();
     fs::write(root.join("b.txt"), "b2").unwrap();
     let repo = Repo::open(&root).unwrap();
@@ -193,7 +193,7 @@ fn missing_data_behind_the_record_is_saved_again() {
     assert_eq!(repo.objects.load(&hash).unwrap(), b"aaaa");
 }
 
-/// 변경 개수 기록은 내용 해시만 담으므로 회차를 지워도 버리지 않는다.
+/// The change-count record holds only content hashes, so it is kept when snapshots are deleted.
 #[test]
 fn status_record_survives_snapshot_deletion() {
     let w = Workdir::new("status-generation");
@@ -207,7 +207,7 @@ fn status_record_survives_snapshot_deletion() {
     assert_eq!(scan_cache::STATUS_FILE_NAME, "status_cache.gz");
 }
 
-/// 회차를 저장하며 읽은 해시로 변경 개수를 세므로, 그 직후에는 파일을 다시 읽지 않는다.
+/// Change counts use hashes read while saving the snapshot, so files are not re-read right after.
 #[test]
 fn count_after_snapshot_reuses_its_hashes() {
     let w = Workdir::new("feed");
@@ -216,12 +216,12 @@ fn count_after_snapshot_reuses_its_hashes() {
     fs::write(root.join("a.txt"), "aaaa").unwrap();
     let repo = Repo::init(&root).unwrap();
     repo.create_snapshot("1").unwrap();
-    // 보관소의 기록이 없어도 메모리 기록을 쓴다.
+    // The in-memory record is used even without the record in the storage folder.
     fs::remove_file(scan_cache::path_in(repo.storage_root())).unwrap();
     swap_content_silently(&root.join("a.txt"), "AAAA");
     assert_eq!(Repo::open(&root).unwrap().pending_change_count().unwrap(), 0);
 
-    // 미리보기도 같은 기록을 쓰지만, 실제 롤백은 모든 파일을 다시 읽는다.
+    // The preview uses the same record, but the actual rollback reads every file again.
     fs::write(root.join("b.txt"), "b").unwrap();
     repo.create_snapshot("2").unwrap();
     let preview = repo.preview_rollback(1).unwrap();

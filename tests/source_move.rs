@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-03: 원본소스 이관 테스트. 전역 설정과 등록 목록은 건드리지 않고 임시 폴더만 사용한다.
+//! 2026-12-03: Original source move tests. Uses temp folders only; global settings and the registry are untouched.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ impl Drop for Workdir {
     }
 }
 
-/// 2026-12-03: 회차 2개와 읽기 전용 파일이 있는 프로젝트.
+/// 2026-12-03: Project with two snapshots and a read-only file.
 fn project_with_history(project: &Path, central: &Path) {
     fs::write(project.join("a.txt"), "v1").unwrap();
     fs::create_dir_all(project.join("sub")).unwrap();
@@ -92,7 +92,7 @@ fn copy_move_removes_old_folder_only_after_commit() {
 
     let hold = src.with_file_name(format!("p{HOLD_SUFFIX}"));
     let outcome = execute(&plan, &journal, true, |dest| {
-        // 2026-12-03: 커밋 시점에는 복사가 끝났고 옛 폴더는 잠금 이름으로 남아 있어야 한다.
+        // 2026-12-03: At commit time the copy is done and the old folder remains under the lock name.
         assert!(dest.join("sub").join("ro.txt").exists());
         assert!(hold.exists());
         assert!(!src.exists());
@@ -141,7 +141,7 @@ fn plan_refuses_unsafe_targets() {
     let taken = w.dir("taken");
     fs::create_dir_all(taken.join("p")).unwrap();
     assert!(refuse(&taken).contains("이미 있습니다"));
-    // 2026-12-03: 등록되지 않은 폴더는 옮기지 않는다.
+    // 2026-12-03: Unregistered folders are not moved.
     let free = w.dir("free");
     assert!(plan(&src, &free, std::slice::from_ref(&other), Some(&central)).is_err());
 }
@@ -156,7 +156,7 @@ fn plan_refuses_nested_registered_project() {
     assert!(err.to_string().contains("안에 다른 등록 프로젝트"));
 }
 
-/// 2026-12-03: 복사 중에 꺼진 상태를 만들어 복구가 원본을 되돌리고 복사본을 지우는지 본다.
+/// 2026-12-03: Simulates a crash during copy and checks that recovery restores the original and deletes the copy.
 #[test]
 fn recover_rolls_back_interrupted_copy() {
     let w = Workdir::new();
@@ -165,7 +165,7 @@ fn recover_rolls_back_interrupted_copy() {
     let journal = w.0.join("journal.json");
     let plan = plan(&src, &target, std::slice::from_ref(&src), Some(&central)).unwrap();
 
-    // 2026-12-03: 커밋 직전에 멈춘 것처럼 패닉으로 빠져나온다. 기록·잠금 이름·복사본이 남는다.
+    // 2026-12-03: Exits by panic as if stopped right before commit. The record, lock name and copy remain.
     let hold = src.with_file_name(format!("p{HOLD_SUFFIX}"));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = execute(&plan, &journal, true, |_| panic!("power loss"));

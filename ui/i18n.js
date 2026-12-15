@@ -1,8 +1,8 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-// 2026-12-08: 화면 언어. 한국어 문구를 키로 쓰고, 영어 사전(ui/lang/en*.js)에 없으면 한국어를 그대로 쓴다.
-// 2026-12-08: main.js 보다 먼저 읽는 일반 스크립트. 언어는 localStorage 에 두고, 시작할 때 프로그램 설정과 맞춘다.
+// 2026-12-08: UI language. Korean text is the key; if missing from the English dictionary (ui/lang/en*.js), the Korean text is used as is.
+// 2026-12-08: Plain script loaded before main.js. The language is kept in localStorage and synced with the app settings at startup.
 (function () {
   const STORAGE_KEY = "foldersvn.lang";
   const stored = localStorage.getItem(STORAGE_KEY);
@@ -23,7 +23,7 @@
     return text.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
   }
 
-  // 2026-12-08: t("{n}개 저장", { n }) 처럼 자리표시자를 쓴다.
+  // 2026-12-08: Keys may contain placeholders such as `{n}`, filled from the second argument: t(key, { n }).
   function t(ko, params) {
     return fill(lang === "en" && has(ko) ? dict[ko] : ko, params);
   }
@@ -47,7 +47,7 @@
     return !el || !!el.closest(SKIP);
   }
 
-  // 2026-12-08: 정적 HTML 과 main.js 가 넣은 고정 문구를 사전으로 바꾼다. 사용자 데이터 영역은 data-i18n-skip.
+  // 2026-12-08: Replaces fixed text in static HTML and text inserted by main.js with the dictionary. User data areas use data-i18n-skip.
   function apply(root) {
     if (lang !== "en" || !root) return;
     if (root.nodeType === 3) {

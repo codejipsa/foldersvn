@@ -14,27 +14,27 @@ use crate::central::durable;
 pub struct RestoreAction {
     pub ts: DateTime<Local>,
     pub target_id: u64,
-    /// 롤백 직전 상태를 위해 새로 생성된 스냅샷. 변경이 없어 생략된 경우 None.
+    /// Snapshot created to keep the state right before the rollback. None if skipped because nothing changed.
     #[serde(default)]
     pub autosave_id: Option<u64>,
-    /// undo 시 실제로 복원할 스냅샷 id. autosave 가 생겼으면 그 id,
-    /// 생략됐으면 롤백 직전의 최신 스냅샷 id. 둘 다 없으면 None.
+    /// Snapshot id actually restored on undo. The autosave id if one was created,
+    /// otherwise the latest snapshot id before the rollback. None if neither exists.
     #[serde(default)]
     pub pre_rollback_ref: Option<u64>,
     #[serde(default)]
     pub target_note: Option<String>,
-    /// 선택 파일만 복원한 경우 그 파일 경로 목록. 전체 롤백이면 None.
-    /// undo/redo 도 동일 범위에만 적용된다.
+    /// File paths when only selected files were restored. None for a full rollback.
+    /// Undo/redo apply to the same scope.
     #[serde(default)]
     pub selected_paths: Option<Vec<String>>,
 }
 
-/// 복원(롤백/되돌리기/다시하기) 액션의 양방향 체인.
+/// Bidirectional chain of restore actions (rollback/undo/redo).
 ///
-/// cursor 는 "가장 최근에 수행된 복원 액션" 의 인덱스.
-///  - cursor = -1 → 모든 액션이 undo 된 상태. redo 만 가능
-///  - cursor = actions.len()-1 → 가장 끝. undo 만 가능
-///  - 중간 → 양쪽 다 가능
+/// cursor is the index of the most recently performed restore action.
+///  - cursor = -1 → every action undone. Only redo is possible
+///  - cursor = actions.len()-1 → at the end. Only undo is possible
+///  - in between → both are possible
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestoreLog {
     #[serde(default = "default_cursor")]
@@ -61,14 +61,14 @@ impl RestoreLog {
         foldersvn_dir.join("restore_log.json")
     }
 
-    /// 손상된 기록을 빈 기록으로 읽으면 되돌리기 기록이 말없이 사라지므로, 사본을 읽거나 오류를 낸다.
+    /// Reading a damaged record as empty would silently lose undo history, so the copy is read or an error is returned.
     pub fn load(foldersvn_dir: &Path) -> Result<Self> {
         let p = Self::path_in(foldersvn_dir);
         Ok(durable::load_json_with_backup(&p, crate::lang::pick("롤백 되돌리기 기록", "rollback undo history"))?.unwrap_or_default())
     }
 
     pub fn save(&self, foldersvn_dir: &Path) -> Result<()> {
-        // 보관소가 옮겨졌을 때 예전 위치에 다시 만들지 않도록 상위 폴더를 만들지 않는다.
+        // The parent folder is not created, so a moved storage folder is not recreated at its old location.
         durable::save_json_with_backup(&Self::path_in(foldersvn_dir), self)
     }
 
@@ -94,8 +94,8 @@ impl RestoreLog {
         self.actions.get((self.cursor + 1) as usize)
     }
 
-    /// 새로운 롤백 액션이 발생했을 때 호출.
-    /// 현재 커서 이후의 redo 체인은 폐기된다.
+    /// Called when a new rollback action occurs.
+    /// The redo chain after the current cursor is discarded.
     pub fn push_rollback(
         &mut self,
         target_id: u64,
@@ -104,7 +104,7 @@ impl RestoreLog {
         target_note: Option<String>,
         selected_paths: Option<Vec<String>>,
     ) {
-        // cursor 이후 액션 제거 (새 분기가 생기면서 이전 redo 체인은 더 이상 유효하지 않음)
+        // Remove actions after cursor (a new branch invalidates the old redo chain)
         let keep = (self.cursor + 1).max(0) as usize;
         self.actions.truncate(keep);
         self.actions.push(RestoreAction {
@@ -118,8 +118,8 @@ impl RestoreLog {
         self.cursor = self.actions.len() as i64 - 1;
     }
 
-    /// 삭제할 회차가 필요한 기록을 빼고, 뺀 수를 반환한다. 기록은 순서대로만 실행할 수 있으므로
-    /// 현재 위치에서 그 기록을 지나야 하는 기록도 함께 뺀다.
+    /// Removes records that need a snapshot being deleted and returns how many were removed. Records can only
+    /// run in order, so records that would have to pass through them from the current position are removed too.
     pub fn forget_snapshots(&mut self, ids: &BTreeSet<u64>) -> usize {
         let is_usable = |action: &RestoreAction| {
             let needed = [Some(action.target_id), action.autosave_id, action.pre_rollback_ref];
@@ -135,14 +135,14 @@ impl RestoreLog {
         before - self.actions.len()
     }
 
-    /// undo 진행: 커서를 한 칸 뒤로.
+    /// Undo step: move the cursor back one.
     pub fn step_back(&mut self) {
         if self.can_undo() {
             self.cursor -= 1;
         }
     }
 
-    /// redo 진행: 커서를 한 칸 앞으로.
+    /// Redo step: move the cursor forward one.
     pub fn step_forward(&mut self) {
         if self.can_redo() {
             self.cursor += 1;
@@ -150,7 +150,7 @@ impl RestoreLog {
     }
 }
 
-/// 진행 중인 롤백의 종류. 이어서 할 때 되돌리기 기록을 같은 방식으로 바꾼다.
+/// Kind of rollback in progress. On resume, the undo history is updated the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RestoreKind {
@@ -159,14 +159,14 @@ pub enum RestoreKind {
     Redo,
 }
 
-/// 원본 파일을 바꾸기 시작한 롤백. 끝나면 지우므로, 남아 있으면 중간에 멈춘 것이다.
+/// Rollback that has started modifying original files. Deleted on completion, so if present it stopped midway.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingRestore {
     pub kind: RestoreKind,
     pub target_id: u64,
     #[serde(default)]
     pub selected: Option<Vec<String>>,
-    /// 원본을 바꾸기 직전 상태를 저장한 회차. `롤백 전으로` 는 이 회차로 되돌린다.
+    /// Snapshot holding the state right before the original was modified. `Back to before rollback` restores to it.
     pub saved_id: u64,
     pub started: DateTime<Local>,
 }
@@ -176,7 +176,7 @@ impl PendingRestore {
         storage_root.join("restore_pending.json")
     }
 
-    /// 손상된 기록을 없는 것으로 보면 멈춘 롤백을 모른 채 지나가므로 오류를 반환한다.
+    /// Treating a damaged record as absent would miss a stalled rollback, so an error is returned.
     pub fn load(storage_root: &Path) -> Result<Option<Self>> {
         let path = Self::path_in(storage_root);
         match fs::read(&path) {
@@ -188,7 +188,7 @@ impl PendingRestore {
         }
     }
 
-    /// 원본을 바꾸기 전에 디스크에 기록돼 있어야 정전 뒤에도 남는다.
+    /// Must be on disk before the original is modified to survive a power loss.
     pub fn save(&self, storage_root: &Path) -> Result<()> {
         durable::write_file(&Self::path_in(storage_root), &serde_json::to_vec_pretty(self)?)
     }
@@ -207,7 +207,7 @@ pub struct RestoreStatus {
     pub can_redo: bool,
     pub undo_hint: Option<String>,
     pub redo_hint: Option<String>,
-    /// 중간에 멈춘 롤백. 있으면 이어서 하거나 롤백 전으로 되돌려야 다른 롤백을 할 수 있다.
+    /// Rollback stopped midway. While present, it must be resumed or reverted before another rollback.
     #[serde(default)]
     pub pending: Option<PendingRestore>,
 }

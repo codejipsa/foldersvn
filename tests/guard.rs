@@ -1,8 +1,8 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 복원 방지(guard) 기능 테스트.
-//! 보호 등록된 파일·폴더는 전체 롤백·선택 복원 어느 쪽에서도 건드리지 않아야 한다.
+//! Restore protection (guard) tests.
+//! Protected files and folders must not be touched by either full rollback or selective restore.
 
 use std::fs;
 use std::path::Path;
@@ -31,7 +31,7 @@ impl Drop for Workdir {
     }
 }
 
-/// 파일 단위 보호: 다른 파일은 롤백되지만 보호 파일은 현재 상태 유지.
+/// File-level protection: other files roll back, the protected file keeps its current state.
 #[test]
 fn guard_file_blocks_full_rollback() {
     let wd = Workdir::new("file-full");
@@ -46,12 +46,12 @@ fn guard_file_blocks_full_rollback() {
     fs::write(root.join(".env"), "SECRET=v2").unwrap();
     repo.create_snapshot("v2").unwrap();
 
-    // .env 를 보호 등록
+    // Protect .env
     let mut guard = GuardList::load(repo.storage_root()).unwrap();
     guard.add_file(".env".to_string(), Some("운영 비밀".into()));
     guard.save(repo.storage_root()).unwrap();
 
-    // snap 1 으로 전체 롤백
+    // Full rollback to snap 1
     repo.rollback(1).unwrap();
 
     assert_eq!(fs::read_to_string(root.join("app.rs")).unwrap(), "v1");
@@ -62,7 +62,7 @@ fn guard_file_blocks_full_rollback() {
     );
 }
 
-/// 폴더 단위 보호: 폴더 자체와 하위 모든 파일 보호.
+/// Folder-level protection: the folder itself and everything under it are protected.
 #[test]
 fn guard_folder_blocks_rollback_recursively() {
     let wd = Workdir::new("folder-recursive");
@@ -100,7 +100,7 @@ fn guard_folder_blocks_rollback_recursively() {
     );
 }
 
-/// 선택 복원에서 보호 파일을 명시적으로 선택해도 보호가 우선 — 건드리지 않음.
+/// Protection wins even when selective restore explicitly selects a protected file; it is not touched.
 #[test]
 fn guard_overrides_explicit_selection() {
     let wd = Workdir::new("selected-override");
@@ -119,7 +119,7 @@ fn guard_overrides_explicit_selection() {
     guard.add_file(".env".to_string(), None);
     guard.save(repo.storage_root()).unwrap();
 
-    // 사용자가 .env 도 체크하고 선택 복원했지만 보호가 우선
+    // .env is also checked for selective restore, but protection wins
     let paths = vec!["a.txt".to_string(), ".env".to_string()];
     repo.rollback_selected(1, &paths).unwrap();
 
@@ -131,7 +131,7 @@ fn guard_overrides_explicit_selection() {
     );
 }
 
-/// preview 응답에서 보호 파일은 protected 로만 분리되고 to_modify/create/delete 에서 빠진다.
+/// In the preview response, protected files appear only in protected and are left out of to_modify/create/delete.
 #[test]
 fn preview_separates_protected_entries() {
     let wd = Workdir::new("preview");
@@ -180,7 +180,7 @@ fn preview_separates_protected_entries() {
     );
 }
 
-/// 보호 해제하면 다시 정상 롤백 대상에 포함된다.
+/// Removing protection puts the file back into normal rollback scope.
 #[test]
 fn guard_remove_restores_rollback_scope() {
     let wd = Workdir::new("remove");
@@ -192,14 +192,14 @@ fn guard_remove_restores_rollback_scope() {
     fs::write(root.join(".env"), "v2").unwrap();
     repo.create_snapshot("v2").unwrap();
 
-    // 보호 등록 → 롤백해도 v2 유지
+    // Protect -> v2 is kept across rollback
     let mut guard = GuardList::load(repo.storage_root()).unwrap();
     guard.add_file(".env".to_string(), None);
     guard.save(repo.storage_root()).unwrap();
     repo.rollback(1).unwrap();
     assert_eq!(fs::read_to_string(root.join(".env")).unwrap(), "v2");
 
-    // 보호 해제 후 다시 롤백 → v1 로 복원
+    // Unprotect and roll back again -> restored to v1
     let mut guard = GuardList::load(repo.storage_root()).unwrap();
     guard.remove(".env");
     guard.save(repo.storage_root()).unwrap();
@@ -207,7 +207,7 @@ fn guard_remove_restores_rollback_scope() {
     assert_eq!(fs::read_to_string(root.join(".env")).unwrap(), "v1");
 }
 
-/// 보호 등록 저장·로드가 정확히 왕복한다.
+/// Saving and loading the protection list round-trips exactly.
 #[test]
 fn guard_save_load_roundtrip() {
     let wd = Workdir::new("roundtrip");
@@ -217,7 +217,7 @@ fn guard_save_load_roundtrip() {
 
     let mut g = GuardList::load(repo.storage_root()).unwrap();
     g.add_file("config/app.yml".to_string(), Some("핫픽스 이후 고정".into()));
-    g.add_folder("legal/".to_string(), None); // trailing slash 정규화 테스트
+    g.add_folder("legal/".to_string(), None); // trailing slash normalization test
     g.save(repo.storage_root()).unwrap();
 
     let loaded = GuardList::load(repo.storage_root()).unwrap();
@@ -228,8 +228,8 @@ fn guard_save_load_roundtrip() {
     assert!(!loaded.is_protected("legalother"), "접두사만 같은 건 매칭 X");
 }
 
-/// 화면에서 받은 경로 형식이나 대소문자가 스냅샷 경로와 달라도 보호된다. 예전 형식으로 저장된
-/// 항목도 같다.
+/// Paths from the UI are protected even if their form or case differs from the snapshot path. The same holds
+/// for entries saved in the old form.
 #[test]
 fn guard_paths_match_regardless_of_format_and_case() {
     let wd = Workdir::new("format");
@@ -255,7 +255,7 @@ fn guard_paths_match_regardless_of_format_and_case() {
     let saved: Vec<_> = GuardList::load(repo.storage_root()).unwrap().entries.into_iter().map(|e| e.path).collect();
     assert_eq!(saved, ["Config/App.json", "docs"]);
 
-    // 예전에 입력한 그대로 저장된 항목.
+    // Entry saved exactly as entered, in the old form.
     let mut raw: serde_json::Value =
         serde_json::from_slice(&fs::read(GuardList::path_in(repo.storage_root())).unwrap()).unwrap();
     raw["entries"].as_array_mut().unwrap().push(serde_json::json!({
@@ -271,7 +271,7 @@ fn guard_paths_match_regardless_of_format_and_case() {
     }
     assert_eq!(fs::read_to_string(root.join("src/main.rs")).unwrap(), "v1");
 
-    // 다른 형식으로 지워도 같은 항목이 지워진다.
+    // Removing with a different form removes the same entry.
     let mut guard = GuardList::load(repo.storage_root()).unwrap();
     guard.remove("config/app.json");
     guard.remove("data/X.txt");
@@ -295,7 +295,7 @@ fn guard_paths_outside_project_are_refused() {
     assert!(!GuardList::path_in(repo.storage_root()).exists());
 }
 
-/// 손상된 목록을 빈 목록으로 읽으면 보호 없이 롤백되므로 오류를 낸다.
+/// Reading a damaged list as empty would roll back without protection, so it is an error.
 #[test]
 fn corrupt_guard_list_is_an_error() {
     let wd = Workdir::new("corrupt");
@@ -310,14 +310,14 @@ fn corrupt_guard_list_is_an_error() {
     assert!(repo.rollback(1).is_err());
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "v2");
 
-    // 일정 목록도 손상되면 오류를 낸다. 파일이 없으면 빈 목록이다.
+    // A damaged schedule list is also an error. A missing file is an empty list.
     let events = foldersvn::events::EventStore::path_for(root);
     assert!(foldersvn::events::EventStore::load(root).unwrap().events.is_empty());
     fs::write(&events, "not json").unwrap();
     assert!(foldersvn::events::EventStore::load(root).is_err());
 }
 
-/// 멈춘 롤백이 있는 동안에는 복원 범위나 프로젝트 폴더를 바꾸는 설정을 거부한다.
+/// While an interrupted rollback exists, settings that change restore scope or the project folder are refused.
 #[test]
 fn settings_are_refused_while_rollback_is_pending() {
     use foldersvn::restore::{PendingRestore, RestoreKind};
@@ -349,7 +349,7 @@ fn settings_are_refused_while_rollback_is_pending() {
     assert!(format!("{:#}", repo.set_excluded(&["docs".into()]).unwrap_err()).contains(msg));
     assert!(format!("{:#}", repo.set_note("docs/a.txt", false, true, "공유").unwrap_err()).contains(msg));
     assert!(!root.join("docs").join(foldersvn::notes::NOTES_FILE).exists());
-    // 보관소에만 저장하는 개인 메모는 쓸 수 있다.
+    // Private notes stored only in the storage can still be written.
     repo.set_note("docs/a.txt", false, false, "개인").unwrap();
     assert!(repo.policy().unwrap().excluded.is_empty());
 

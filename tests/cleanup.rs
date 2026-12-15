@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 회차 삭제, 쓰지 않는 데이터 정리, `latest` 켜기·끄기, 목록 압축 테스트. 임시 폴더만 사용한다.
+//! Tests for snapshot deletion, unused data cleanup, `latest` on/off and list compression. Uses only temporary folders.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -83,7 +83,7 @@ fn blob(repo: &Repo, id: u64, rel: &str) -> PathBuf {
     repo.storage_root().join("objects").join(&hash[..2]).join(&hash[2..])
 }
 
-/// 저장된 데이터와 남은 회차가 쓰는 데이터가 정확히 같은지 확인한다.
+/// Checks that stored data exactly matches the data used by the remaining snapshots.
 fn assert_no_garbage(repo: &Repo) {
     let mut used = BTreeSet::new();
     for id in repo.snapshots.list().unwrap() {
@@ -108,7 +108,7 @@ fn assert_restorable(repo: &Repo, w: &Workdir, label: &str, states: &BTreeMap<u6
     }
 }
 
-/// 회차마다 파일 하나씩 바꾸고, 이전 내용으로 되돌아가는 파일과 사라지는 파일도 만든다.
+/// Changes one file per snapshot, plus a file that reverts to earlier content and one that disappears.
 fn history(project: &Path, count: u64) -> (Repo, BTreeMap<u64, Tree>) {
     write(project, "same.txt", "same");
     let repo = Repo::init(project).unwrap();
@@ -171,7 +171,7 @@ fn deleted_numbers_are_never_reused() {
     write(&w.0, "each.txt", "v5");
     assert_eq!(repo.create_snapshot("s").unwrap(), 5);
 
-    // 남은 목록으로 알 수 있는 번호보다 기록된 번호가 크면 그다음 번호를 쓴다.
+    // If the recorded number is larger than what the remaining list implies, the next number after it is used.
     for id in [4, 5] {
         for path in manifest(&repo, id) {
             fs::remove_file(path).unwrap();
@@ -182,7 +182,7 @@ fn deleted_numbers_are_never_reused() {
     policy.last_snapshot_id = 9;
     policy.save(repo.storage_root()).unwrap();
     assert_eq!(Repo::open(&w.0).unwrap().create_snapshot("s").unwrap(), 10);
-    // 새 보관소에서는 1번부터 시작한다.
+    // A new storage folder starts at 1.
     assert_eq!(Repo::carried_policy(&w.0).last_snapshot_id, 0);
 }
 
@@ -202,7 +202,7 @@ fn latest_and_unconfirmed_snapshots_cannot_be_deleted() {
     assert!(repo.delete_snapshots(&plan, true).is_err());
     BackupPolicy::default().save(repo.storage_root()).unwrap();
 
-    // 화면에서 받은 계획을 바꿔도 최신 회차는 지울 수 없다.
+    // The latest snapshot cannot be deleted even if the plan from the UI is altered.
     let mut forged = plan.clone();
     forged.ids = BTreeSet::from([3]);
     assert!(repo.delete_snapshots(&forged, true).is_err());
@@ -212,7 +212,7 @@ fn latest_and_unconfirmed_snapshots_cannot_be_deleted() {
     };
     assert_eq!(data(&after), data(&before));
 
-    // 최신 회차가 손상되면 정상인 이전 회차를 보호한다.
+    // If the latest snapshot is corrupted, the previous intact snapshot is protected.
     damage(&repo, 3);
     for ids in [&[2][..], &[3], &[1, 2]] {
         assert!(repo.plan_delete(ids).is_err(), "{ids:?}");
@@ -238,13 +238,13 @@ fn data_is_kept_while_a_damaged_snapshot_remains() {
     assert_eq!(outcome.freed_bytes, plan.freed_bytes);
     assert_eq!(tree(&objects), before);
 
-    // 손상된 회차까지 지우면 앞에서 남긴 데이터도 함께 정리한다.
+    // Deleting the corrupted snapshot too also cleans up data kept earlier.
     delete(&repo, &[2]);
     assert!(tree(&objects).len() < before.len());
     assert_no_garbage(&repo);
 }
 
-/// 목록을 읽지 못하면 어떤 데이터를 쓰는지 알 수 없으므로 아무것도 지우지 않는다.
+/// If the list cannot be read, the data in use is unknown, so nothing is deleted.
 #[cfg(windows)]
 #[test]
 fn locked_manifests_never_cause_data_loss() {
@@ -265,7 +265,7 @@ fn locked_manifests_never_cause_data_loss() {
     assert_eq!(repo.snapshots.list().unwrap(), [1, 2, 3, 4]);
     drop(locks);
 
-    // 본 파일만 지워지고 사본을 지우지 못하면 회차가 남고, 그 회차의 데이터도 남는다.
+    // If only the main file is deleted and the copy is not, the snapshot remains, and so does its data.
     let read_only = lock(&manifest(&repo, 1)[1], 1);
     let outcome = repo.delete_snapshots(&plan, true).unwrap();
     assert_eq!((outcome.deleted.len(), outcome.warnings.len()), (0, 1));
@@ -295,17 +295,17 @@ fn losing_files_requires_consent_for_exactly_those_files() {
     repo.set_excluded(&["excluded.txt".into()]).unwrap();
     repo.create_snapshot("2").unwrap();
 
-    // 내용이 다른 이름으로 남았거나, 이후 회차나 원본에 있는 파일은 없어지는 파일이 아니다.
+    // Files remaining under another name with the same content, or present in later snapshots or the original, are not lost.
     let plan = repo.plan_delete(&[1]).unwrap();
     assert_eq!(plan.lost_files, ["gone.txt"]);
     assert!(repo.delete_snapshots(&plan, false).is_err());
 
-    // 확인한 뒤 원본까지 사라지면 새로 잃게 되는 파일이 있으므로 거부한다.
+    // If the original also disappears after the check, some files would newly be lost, so it is refused.
     fs::remove_file(root.join("excluded.txt")).unwrap();
     assert!(repo.delete_snapshots(&plan, true).is_err());
     assert_eq!(repo.snapshots.list().unwrap(), [1, 2]);
 
-    // 확인한 뒤 새 회차가 생긴 것은 남길 데이터만 늘어나므로 실행한다.
+    // A new snapshot after the check only increases the data to keep, so it proceeds.
     let plan = repo.plan_delete(&[1]).unwrap();
     assert_eq!(plan.lost_files, ["excluded.txt", "gone.txt"]);
     write(root, "gone.txt", "only in #1");
@@ -351,7 +351,7 @@ fn only_files_made_by_the_store_are_cleaned() {
     assert_no_garbage(&repo);
 }
 
-/// 오래 열어 둔 저장소의 캐시가 지워진 데이터를 가리키면 새 회차를 복원할 수 없다.
+/// If a long-open repository's cache points to deleted data, a new snapshot cannot be restored.
 #[test]
 fn open_repositories_save_deleted_content_again() {
     let w = Workdir::new("cache");
@@ -365,7 +365,7 @@ fn open_repositories_save_deleted_content_again() {
     other.create_snapshot("2").unwrap();
     delete(&other, &[1]);
 
-    // 크기와 수정 시각까지 첫 회차와 같게 되돌린다.
+    // Revert size and modification time to match the first snapshot as well.
     write(&project, "a.txt", "old");
     let file = fs::File::options().write(true).open(project.join("a.txt")).unwrap();
     file.set_modified(mtime).unwrap();
@@ -383,9 +383,9 @@ fn undo_history_stops_at_deleted_snapshots() {
     let w = Workdir::new("undo");
     let root = &w.0;
     let (repo, _) = history(root, 3);
-    repo.rollback_with_autosave(1).unwrap(); // 되돌릴 때 #3 이 필요하다.
+    repo.rollback_with_autosave(1).unwrap(); // Undo needs #3.
     repo.create_snapshot_if_changed("rolled back").unwrap(); // #4
-    repo.rollback_with_autosave(2).unwrap(); // 되돌릴 때 #4 가 필요하다.
+    repo.rollback_with_autosave(2).unwrap(); // Undo needs #4.
     repo.create_snapshot_if_changed("rolled back").unwrap(); // #5
     let each = || fs::read_to_string(root.join("each.txt")).unwrap();
     assert_eq!(each(), "v2");
@@ -398,7 +398,7 @@ fn undo_history_stops_at_deleted_snapshots() {
     assert!(!repo.restore_status().unwrap().can_undo);
     assert!(repo.undo_restore().unwrap().is_none());
 
-    // 다시하기에 필요한 회차를 지우면 다시하기도 할 수 없다.
+    // Deleting a snapshot needed for redo makes redo impossible.
     assert!(repo.restore_status().unwrap().can_redo);
     repo.create_snapshot_if_changed("undone").unwrap();
     assert_eq!(repo.plan_delete(&[2]).unwrap().lost_undo_steps, 1);
@@ -429,7 +429,7 @@ fn every_snapshot_is_restorable_without_latest_copy() {
     assert_eq!((latest.exists(), usage.mirror, usage.mirror_enabled), (false, 0, false));
     assert_eq!(repo.set_mirror_enabled(false).unwrap(), 0);
 
-    // 되돌리기 직전 상태가 최신 회차이므로, 되돌린 상태를 새 회차로 저장한다.
+    // The state right before undo is the latest snapshot, so the undone state is saved as a new snapshot.
     let newest = repo.create_auto_snapshot("undone").unwrap().unwrap();
     states.insert(newest, tree(&project));
     repo.set_mirror_enabled(true).unwrap();
@@ -472,7 +472,7 @@ fn manifests_are_compressed_and_old_ones_still_load() {
     let packed = fs::read(&path).unwrap();
     assert_eq!(packed, fs::read(&bak).unwrap());
 
-    // 압축하지 않은 이전 형식. 읽어도 다시 쓰지 않는다.
+    // Older uncompressed format. Not rewritten on read.
     let mut json = String::new();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&packed[..]), &mut json)
         .unwrap();
@@ -485,7 +485,7 @@ fn manifests_are_compressed_and_old_ones_still_load() {
     assert_eq!((snap.files.len(), snap.note.as_str()), (300, "1"));
     assert_eq!(fs::read_to_string(&path).unwrap(), pretty);
 
-    // 압축한 목록의 일부만 남거나 바뀌면 일시적인 오류가 아니라 손상으로 처리한다.
+    // A compressed list that is partially left or altered is treated as corruption, not a transient error.
     repo.snapshots.save(&snap).unwrap();
     for broken in [packed[..packed.len() / 2].to_vec(), packed[..2].to_vec(), {
         let mut bytes = packed.clone();
@@ -503,14 +503,14 @@ fn manifests_are_compressed_and_old_ones_still_load() {
     }
 }
 
-/// 다른 프로세스가 저장소를 쓰는 동안에는 삭제가 기다려야 한다.
+/// Deletion must wait while another process is using the storage.
 #[test]
 fn deletion_waits_for_other_processes() {
     use std::time::Duration;
     let w = Workdir::new("process-lock");
     let (repo, _) = history(&w.0, 3);
     let plan = repo.plan_delete(&[1]).unwrap();
-    // 별도로 연 파일의 잠금은 다른 프로세스의 잠금과 똑같이 동작한다.
+    // A lock on a separately opened file behaves exactly like another process's lock.
     let lock = fs::File::options()
         .write(true)
         .open(repo.storage_root().join("storage.lock"))

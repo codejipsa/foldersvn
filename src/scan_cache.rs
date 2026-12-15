@@ -1,17 +1,17 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 파일별 (수정 시각, 크기, 해시) 기록을 보관소에 저장한다.
+//! Stores per-file (modification time, size, hash) records in the storage.
 //!
-//! 앱을 다시 켜도 수정 시각과 크기가 그대로인 파일은 다시 읽지 않는다. 기록은 회차를 저장하면서
-//! 백업 데이터에 넣은 해시만 담는다. 회차를 지워 백업 데이터가 바뀌면(`objects_generation`) 쓰지
-//! 않으며, 파일이 깨졌거나 형식이 다르면 없는 것으로 보고 전체를 다시 확인한다.
+//! After a restart, files with unchanged modification time and size are not read again. The record holds
+//! only hashes stored in the backup data while saving snapshots. It is not used once deleting snapshots changes
+//! the backup data (`objects_generation`); a damaged file or a different format is treated as absent and everything is rechecked.
 //!
-//! 변경 개수를 셀 때 쓰는 기록(`STATUS_FILE_NAME`)은 내용 해시만 담고 백업 데이터가 있다는 뜻은
-//! 없으므로, 백업 데이터가 지워져도 그대로 쓴다.
+//! The record used for counting changes (`STATUS_FILE_NAME`) holds only content hashes and does not imply
+//! the backup data exists, so it stays valid when backup data is deleted.
 //!
-//! 보관소를 다른 위치로 옮기거나 복사하면 일부 백업 데이터가 빠졌을 수 있다. 기록을 쓰면 빠진
-//! 데이터를 다시 채우지 못하므로, 기록을 저장한 위치와 지금 위치가 다르면 쓰지 않는다.
+//! When the storage is moved or copied elsewhere, some backup data may be missing. Using the record would
+//! prevent refilling missing data, so it is not used when the saved location differs from the current one.
 
 use anyhow::{Context, Result};
 use flate2::Compression;
@@ -26,10 +26,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type FileMeta = (i64, u64, String);
 
-/// 보관소 안의 기록 파일 이름. 다시 만들 수 있으므로 보관소 백업에는 넣지 않는다.
+/// Name of the record file in the storage. It can be rebuilt, so it is not included in storage backups.
 pub const FILE_NAME: &str = "scan_cache.gz";
-/// 변경 개수를 셀 때 쓰는 기록. 해시가 백업 데이터에 있다는 보장이 없어 회차에는 쓰지 않는다.
-/// 다시 만들 수 있으므로 보관소 백업에는 넣지 않는다.
+/// Record used for counting changes. Its hashes are not guaranteed to be in the backup data, so snapshots do not use it.
+/// It can be rebuilt, so it is not included in storage backups.
 pub const STATUS_FILE_NAME: &str = "status_cache.gz";
 const STATUS_FILE: &str = STATUS_FILE_NAME;
 const VERSION: u32 = 2;
@@ -37,7 +37,7 @@ const VERSION: u32 = 2;
 #[derive(Serialize, Deserialize)]
 struct Stored {
     version: u32,
-    /// 기록을 저장한 보관소 위치.
+    /// Storage location where the record was saved.
     location: String,
     generation: u64,
     files: BTreeMap<String, FileMeta>,
@@ -55,7 +55,7 @@ pub fn path_in(storage_root: &Path) -> PathBuf {
     storage_root.join(FILE_NAME)
 }
 
-/// 저장된 기록. 없거나 쓸 수 없으면 None.
+/// The saved record. None if missing or unusable.
 pub fn load(storage_root: &Path, generation: u64) -> Option<BTreeMap<String, FileMeta>> {
     load_file(storage_root, FILE_NAME, Some(generation))
 }
@@ -64,7 +64,7 @@ pub fn save(storage_root: &Path, generation: u64, files: &BTreeMap<String, FileM
     save_file(storage_root, FILE_NAME, generation, files)
 }
 
-/// 내용 해시만 쓰므로 `generation` 이 달라도 버리지 않는다. 위치와 형식은 확인한다.
+/// Uses content hashes only, so a different `generation` does not discard it. Location and format are checked.
 pub fn load_status(storage_root: &Path, _generation: u64) -> Option<BTreeMap<String, FileMeta>> {
     load_file(storage_root, STATUS_FILE, None)
 }
@@ -73,7 +73,7 @@ pub fn save_status(storage_root: &Path, generation: u64, files: &BTreeMap<String
     save_file(storage_root, STATUS_FILE, generation, files)
 }
 
-/// `generation` 이 None 이면 백업 데이터 세대를 확인하지 않는다.
+/// If `generation` is None, the backup data generation is not checked.
 fn load_file(storage_root: &Path, name: &str, generation: Option<u64>) -> Option<BTreeMap<String, FileMeta>> {
     let bytes = fs::read(storage_root.join(name)).ok()?;
     let mut json = Vec::new();
@@ -99,7 +99,7 @@ fn save_file(storage_root: &Path, name: &str, generation: u64, files: &BTreeMap<
     }).with_context(|| format!("rename {tmp:?}"))
 }
 
-/// 기록을 지운다. 다음에는 모든 파일을 다시 읽는다.
+/// Deletes the record. The next scan reads every file again.
 pub fn remove(storage_root: &Path) {
     let _ = fs::remove_file(path_in(storage_root));
     let _ = fs::remove_file(storage_root.join(STATUS_FILE));

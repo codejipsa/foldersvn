@@ -1,8 +1,8 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 설정 파일 사본(.bak)으로 읽기, 손상된 공유 메모 파일, 등록 위치 확인, CLI 롤백·등록 해제 테스트.
-//! 임시 폴더만 사용한다. CLI 는 홈 폴더를 임시 폴더로 바꾼 자식 프로세스로 실행한다.
+//! Tests for reading settings files from the copy (.bak), corrupt shared note files, registration location checks, CLI rollback and unregister.
+//! Uses temporary folders only. The CLI runs as a child process with its home folder set to a temporary folder.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,7 +50,7 @@ fn project(w: &Workdir) -> (PathBuf, Repo) {
     (root, repo)
 }
 
-/// 보관소 위치 설정과 같은 형식의 파일을 사본으로 읽는다. 둘 다 손상되면 파일 이름과 안내를 담아 실패한다.
+/// Reads a file in the storage location settings format from the copy. If both are corrupt, fails with the file name and guidance.
 #[test]
 fn central_config_format_falls_back_to_backup() {
     let w = Workdir::new("config");
@@ -69,7 +69,7 @@ fn central_config_format_falls_back_to_backup() {
     assert!(error.contains("config.json") && error.contains("지우면"), "{error}");
 }
 
-/// 복원 방지 목록이 손상돼도 사본으로 읽어 멈춘 롤백을 되돌릴 수 있다.
+/// Even if the restore protection list is corrupt, it is read from the copy so an interrupted rollback can be undone.
 #[test]
 fn corrupt_guard_list_uses_backup_and_pending_restore_can_be_cancelled() {
     let w = Workdir::new("guard");
@@ -95,14 +95,14 @@ fn corrupt_guard_list_uses_backup_and_pending_restore_can_be_cancelled() {
     assert!(repo.restore_status().unwrap().pending.is_none());
     assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "v2");
 
-    // 사본까지 손상되면 오류를 내고 어떤 파일인지 알린다.
+    // If the copy is corrupt too, return an error naming the file.
     let guard_file = GuardList::path_in(repo.storage_root());
     fs::write(bak_path(&guard_file), "").unwrap();
     let error = format!("{:#}", GuardList::load(repo.storage_root()).unwrap_err());
     assert!(error.contains("guard.json") && error.contains("지우면"), "{error}");
 }
 
-/// 되돌리기 기록이 손상되면 빈 기록으로 읽지 않고 사본을 읽는다.
+/// A corrupt undo record is not read as empty; the copy is read instead.
 #[test]
 fn corrupt_restore_log_uses_backup() {
     let w = Workdir::new("restore-log");
@@ -126,7 +126,7 @@ fn corrupt_restore_log_uses_backup() {
     assert!(RestoreLog::load(dir).unwrap().actions.is_empty());
 }
 
-/// 같은 폴더의 공유 메모 파일이 손상돼도 개인 메모는 쓰고 지울 수 있고, 손상된 파일은 그대로 둔다.
+/// Even if the shared note file in the same folder is corrupt, personal notes can be written and deleted, and the corrupt file is left as is.
 #[test]
 fn private_notes_work_beside_corrupt_shared_notes() {
     let w = Workdir::new("notes");
@@ -141,12 +141,12 @@ fn private_notes_work_beside_corrupt_shared_notes() {
     assert!(repo.list_notes().unwrap().is_empty());
     assert_eq!(fs::read_to_string(&shared).unwrap(), "{\"notes\": ");
 
-    // 공유 메모를 새로 쓰려면 손상된 파일을 읽어야 하므로 덮어쓰지 않고 실패한다.
+    // Writing a new shared note requires reading the corrupt file, so it fails instead of overwriting.
     assert!(repo.set_note("docs/a.txt", false, true, "공유").is_err());
     assert_eq!(fs::read_to_string(&shared).unwrap(), "{\"notes\": ");
 }
 
-/// 보관소를 품은 폴더와 보관소 안의 폴더는 프로젝트로 등록할 수 없다.
+/// A folder containing a storage folder, and folders inside a storage folder, cannot be registered as projects.
 #[test]
 fn project_location_check_refuses_storage_overlap() {
     let w = Workdir::new("location");
@@ -161,7 +161,7 @@ fn project_location_check_refuses_storage_overlap() {
     assert!(check_project_location_with(&outer, Some(&room)).is_err());
     assert!(check_project_location_with(&room, Some(&room)).is_err());
     assert!(check_project_location_with(&inside, Some(&room)).is_err());
-    // 설정과 무관하게 다른 보관소의 데이터 폴더 안과 보관소 폴더 자체도 거부한다.
+    // Regardless of settings, folders inside another storage folder's data folder and the storage folder itself are also rejected.
     assert!(check_project_location_with(&inside, None).is_err());
     assert!(check_project_location_with(&room, None).is_err());
     assert!(check_project_location_with(&other, Some(&room)).is_ok());
@@ -177,7 +177,7 @@ fn cli(home: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
-/// CLI 롤백은 바꾸기 전 상태를 회차로 남기고 되돌리기 기록을 쌓는다. 등록되지 않은 폴더의 등록 해제는 실패한다.
+/// CLI rollback saves the pre-change state as a snapshot and records undo history. Unregistering an unregistered folder fails.
 #[test]
 fn cli_rollback_saves_current_state_and_unregister_reports_missing() {
     let w = Workdir::new("cli");

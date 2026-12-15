@@ -1,12 +1,12 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 보관소 백업: 보관소 전체를 사용자가 고른 폴더에 정해진 일정으로 복사한다.
+//! Storage backup: copies the whole storage folder to a chosen folder on a schedule.
 //!
-//! 회차 목록과 설정 파일은 저장소 잠금 안에서 읽어 그 순간의 상태를 복사한다. 파일 내용(objects)은
-//! 한번 저장하면 바뀌지 않으므로 잠금 밖에서 복사하고, 복사하는 동안 회차 삭제와 최초 확정을 막는다.
-//! 파일은 임시 이름으로 복사해 원본과 같은지 확인한 뒤 이름을 바꾸므로, 중간에 멈추면 다음 실행에서
-//! 이어서 한다. `latest` 는 파일 내용으로 다시 만들 수 있으므로 복사하지 않는다.
+//! Snapshot lists and settings files are read under the storage lock, copying a consistent state. File contents (objects)
+//! never change once stored, so they are copied outside the lock while snapshot deletion and initial confirmation are blocked.
+//! Files are copied under a temporary name, verified against the original and renamed, so an interrupted run
+//! resumes on the next run. `latest` can be rebuilt from file contents, so it is not copied.
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
@@ -26,25 +26,25 @@ use crate::relocate::free_bytes;
 use crate::repo::{is_storage_full, list_files, with_storage_lock};
 use crate::snapshot::ObjectStore;
 
-/// 사본 폴더 이름. 날짜별 사본은 뒤에 `_날짜_시각` 을 붙인다.
+/// Copy folder name. Dated copies append `_date_time`.
 pub const BACKUP_DIR: &str = "FOLDERSVN_BACKUP";
-/// 사본을 끝까지 복사하고 확인한 뒤에 쓰는 파일.
+/// File written after a copy is complete and verified.
 pub const COMPLETE_FILE: &str = "backup_complete.json";
 const PARTIAL: &str = ".partial";
 const OLD: &str = ".old";
 const TEMP: &str = ".backup-tmp";
-/// 정해진 시각에서 이 시간 안에 실행하면 제때 실행한 것으로 본다.
+/// A run within this interval of the scheduled time counts as on time.
 const ON_TIME: i64 = 10;
 const MAX_HISTORY: usize = 100;
-/// 이어서 복사하는 사본의 파일 내용을 모두 다시 확인한 시각을 남기는 파일.
+/// File recording when the contents of an incremental copy were last fully verified.
 pub const VERIFIED_FILE: &str = "backup_verified.json";
-/// 이어서 복사하는 사본의 파일 내용을 모두 다시 확인하는 주기(일).
+/// Interval (days) between full content verifications of an incremental copy.
 const FULL_VERIFY_DAYS: i64 = 30;
 
-/// 백업 중인 보관소. 백업하는 동안 그 안의 백업 데이터를 지우는 작업을 막는다.
+/// Storage folders being backed up. Deleting backup data inside them is blocked during the backup.
 static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// `storage_root` 가 들어 있는 보관소를 백업하는 중이면 실패한다.
+/// Fails if the storage folder containing `storage_root` is being backed up.
 pub(crate) fn ensure_not_running(storage_root: &Path) -> Result<()> {
     let storage = fs::canonicalize(storage_root).unwrap_or_else(|_| storage_root.to_path_buf());
     let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
@@ -57,12 +57,12 @@ pub(crate) fn ensure_not_running(storage_root: &Path) -> Result<()> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackupMode {
-    /// 새 사본을 끝까지 복사하고 확인한 뒤 기존 사본과 바꾼다.
+    /// Copies and verifies a new copy completely, then swaps it with the existing copy.
     #[default]
     Replace,
-    /// 같은 사본에 새로 생긴 데이터만 더한다. 원본에서 지운 데이터도 사본에는 남는다.
+    /// Adds only new data to the same copy. Data deleted from the original stays in the copy.
     Incremental,
-    /// 실행할 때마다 날짜별 새 사본을 만든다.
+    /// Creates a new dated copy on every run.
     Dated,
 }
 
@@ -72,34 +72,34 @@ pub enum Repeat {
     #[default]
     Off,
     Daily,
-    /// `days` 에 고른 요일만.
+    /// Only the weekdays selected in `days`.
     Days,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupSettings {
-    /// 사본을 둘 폴더. 이 안에 `FOLDERSVN_BACKUP` 폴더를 만든다.
+    /// Folder for copies. A `FOLDERSVN_BACKUP` folder is created inside it.
     pub dest: Option<PathBuf>,
     #[serde(default)]
     pub mode: BackupMode,
-    /// 날짜별 사본을 남길 개수. 0 이면 지우지 않는다.
+    /// Number of dated copies to keep. 0 keeps all.
     #[serde(default)]
     pub keep: u32,
     #[serde(default)]
     pub repeat: Repeat,
-    /// 0 = 일요일 … 6 = 토요일.
+    /// 0 = Sunday ... 6 = Saturday.
     #[serde(default)]
     pub days: BTreeSet<u8>,
-    /// "HH:MM". 하루에 여러 번 실행할 수 있다.
+    /// "HH:MM". Multiple runs per day are allowed.
     #[serde(default)]
     pub times: Vec<String>,
-    /// 정한 시각에 앱이 꺼져 있었으면 다음에 켤 때 실행한다.
+    /// If the app was off at the scheduled time, run at the next start.
     #[serde(default)]
     pub catch_up: bool,
 }
 
 impl BackupSettings {
-    /// 저장하기 전에 확인한다. 시각은 정렬하고 중복을 없앤다.
+    /// Validates before saving. Times are sorted and deduplicated.
     pub fn normalized(mut self) -> Result<Self> {
         let mut times = BTreeSet::new();
         for time in &self.times {
@@ -145,7 +145,7 @@ impl BackupSettings {
             .collect()
     }
 
-    /// `after` 보다 늦은 첫 예정 시각. 일정이 없으면 None.
+    /// First scheduled time after `after`. None if there is no schedule.
     pub fn next_slot(&self, after: NaiveDateTime) -> Option<NaiveDateTime> {
         (0..=7)
             .flat_map(|offset| self.slots_on(after.date() + Duration::days(offset)))
@@ -153,9 +153,9 @@ impl BackupSettings {
             .min()
     }
 
-    /// `handled` 이후 `now` 까지 지난 예정 시각을 보고 할 일을 정한다.
+    /// Decides what to do from the scheduled times between `handled` and `now`.
     pub fn decide(&self, handled: NaiveDateTime, now: NaiveDateTime) -> Decision {
-        // 한참 꺼져 있었더라도 가장 최근의 예정 시각 하나만 실행한다.
+        // Even after a long time off, run only the most recent scheduled time.
         let mut latest = None;
         let mut date = handled.date();
         while date <= now.date() {
@@ -179,7 +179,7 @@ impl BackupSettings {
         Ok(crate::central::CentralConfig::appdata_dir()?.join("store_backup.json"))
     }
 
-    /// 손상된 설정을 빈 설정으로 처리하면 일정이 말없이 꺼지므로 오류를 반환한다.
+    /// Treating corrupt settings as empty would silently disable the schedule, so an error is returned.
     pub fn load() -> Result<Self> {
         read_json(&Self::path()?).map(Option::unwrap_or_default)
     }
@@ -193,7 +193,7 @@ impl BackupSettings {
 pub enum Decision {
     Wait,
     Run(NaiveDateTime),
-    /// 놓친 시각. 실행하지 않고 처리한 것으로 기록한다.
+    /// Missed time. Recorded as handled without running.
     Skip(NaiveDateTime),
 }
 
@@ -214,9 +214,9 @@ pub struct BackupRecord {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupState {
-    /// 이 시각까지의 예정 시각은 실행했거나 건너뛰었다.
+    /// Scheduled times up to this point have been run or skipped.
     pub handled: Option<NaiveDateTime>,
-    /// 최신 기록이 앞에 온다.
+    /// Newest entry first.
     #[serde(default)]
     pub history: Vec<BackupRecord>,
 }
@@ -238,7 +238,7 @@ impl BackupState {
         self.history.iter().find(|record| record.ok)
     }
 
-    /// 기록을 더하고 같은 내용을 사람이 읽을 수 있는 로그 파일에도 남긴다.
+    /// Appends an entry and also writes it to a human-readable log file.
     pub fn record(&mut self, record: BackupRecord) {
         let _ = append_log(&record);
         self.history.insert(0, record);
@@ -298,18 +298,18 @@ pub struct BackupReport {
     pub copied_files: u64,
     pub copied_bytes: u64,
     pub total_files: u64,
-    /// 남길 개수를 넘어 지운 날짜별 사본.
+    /// Dated copies deleted for exceeding the keep count.
     pub removed: Vec<PathBuf>,
 }
 
-/// 복사할 파일. 회차 목록과 설정은 잠금 안에서 읽은 내용, 파일 내용은 원본 경로다.
+/// File to copy. Snapshot lists and settings are content read under the lock; file contents are original paths.
 enum Source {
     Bytes(Vec<u8>),
     Object { path: PathBuf, hash: String, size: u64 },
 }
 
 struct Entry {
-    /// 보관소 기준 상대 경로.
+    /// Path relative to the storage folder.
     rel: PathBuf,
     source: Source,
 }
@@ -323,8 +323,8 @@ impl Entry {
     }
 }
 
-/// 보관소 `central_root` 를 `settings` 대로 복사한다. `keep_out` 안에는 사본을 만들지 않는다.
-/// `cancel` 이 켜지면 복사 중인 파일까지만 끝내고 멈춘다. 다음에 실행하면 이어서 한다.
+/// Copies the storage folder `central_root` according to `settings`. Never creates a copy inside `keep_out`.
+/// When `cancel` is set, finishes the file being copied and stops. The next run resumes.
 pub fn run_backup(
     central_root: &Path,
     settings: &BackupSettings,
@@ -334,9 +334,9 @@ pub fn run_backup(
     run_backup_with(central_root, settings, keep_out, cancel, false)
 }
 
-/// [`run_backup`] 과 같다. `full_verify` 가 true 면 이미 복사된 파일 내용도 모두 해시로 다시
-/// 확인해, 크기는 같지만 내용이 손상된 사본 파일을 다시 복사한다. 이어서 복사하는 방식은
-/// `full_verify` 가 false 여도 마지막 전체 확인 뒤 30일이 지났으면 전체 확인을 한다.
+/// Same as [`run_backup`]. If `full_verify` is true, the contents of already copied files are also
+/// re-hashed, and copy files with matching size but damaged content are copied again. Incremental mode
+/// does a full verification even if `full_verify` is false once 30 days have passed since the last one.
 pub fn run_backup_with(
     central_root: &Path,
     settings: &BackupSettings,
@@ -361,7 +361,7 @@ pub fn run_backup_with(
         .dest
         .as_deref()
         .ok_or_else(|| anyhow!("{}", crate::tr!("사본을 둘 폴더를 선택하세요.", "Choose a folder for the copy.")))?;
-    // 네트워크 드라이브에서는 실제 경로 확인이 실패할 수 있으므로 입력한 경로를 그대로 쓴다.
+    // Canonicalization can fail on network drives, so the path is used as entered.
     let dest = std::path::absolute(dest)?;
     if !dest.is_dir() {
         bail!("{}", crate::tr!("사본을 둘 폴더를 찾을 수 없습니다: {dest:?}", "Cannot find the folder for the copy: {dest:?}"));
@@ -411,7 +411,7 @@ pub fn run_backup_with(
     let mut failed = Vec::new();
     let mut storage_full = false;
     progress::report(Phase::Backup, &amount, "");
-    // 회차 목록이 가리키는 파일 내용이 사본에 먼저 있어야, 멈췄을 때 내용이 빠진 회차가 생기지 않는다.
+    // File contents referenced by snapshot lists must be in the copy first, so an interruption leaves no snapshot missing content.
     let (objects, others): (Vec<&Entry>, Vec<&Entry>) = missing
         .iter()
         .partition(|entry| matches!(entry.source, Source::Object { .. }));
@@ -455,11 +455,11 @@ pub fn run_backup_with(
         ));
     }
 
-    // 이어서 복사한 사본에는 그사이 원본에서 지운 회차가 남아 있을 수 있다.
+    // An incremental copy may still hold snapshots since deleted from the original.
     if settings.mode != BackupMode::Incremental {
         remove_extra_files(&work, &entries)?;
     }
-    // 복사한 파일은 하나씩 디스크에 내렸다. 새 이름들도 내린 뒤에 끝났다고 기록한다.
+    // Copied files were flushed one by one. Flush the new names too before recording completion.
     durable::sync_tree_dirs(&work);
     if verify {
         write_json(&work.join(VERIFIED_FILE), &serde_json::json!({ "verified": Local::now() }))?;
@@ -478,7 +478,7 @@ pub fn run_backup_with(
     })
 }
 
-/// 복사할 파일 목록. 프로젝트마다 저장소 잠금 안에서 회차 목록과 설정을 읽는다.
+/// List of files to copy. Snapshot lists and settings are read under each project's storage lock.
 fn collect(source: &Path) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     let meta = source.join(CENTRAL_META_FILE);
@@ -489,7 +489,7 @@ fn collect(source: &Path) -> Result<Vec<Entry>> {
     let projects = source.join(PROJECTS_SUBDIR);
     for project in fs::read_dir(&projects).with_context(|| format!("read {projects:?}"))? {
         let storage = project?.path();
-        // 보관소를 옮기다 멈춘 `<id>.partial-<uuid>` 폴더는 완성되지 않은 사본이다.
+        // `<id>.partial-<uuid>` folders left by an interrupted storage move are incomplete copies.
         let partial = storage
             .file_name()
             .is_some_and(|name| name.to_string_lossy().contains(".partial-"));
@@ -498,7 +498,7 @@ fn collect(source: &Path) -> Result<Vec<Entry>> {
         }
         with_storage_lock(&storage, || -> Result<()> {
             for entry in WalkDir::new(&storage).min_depth(1).into_iter().filter_entry(|e| {
-                // latest 와 파일 기록은 다시 만들 수 있고, 잠금 파일과 임시 파일은 복사하지 않는다.
+                // latest and file records can be rebuilt; lock files and temporary files are not copied.
                 let name = e.file_name().to_string_lossy();
                 !(e.depth() == 1
                     && matches!(
@@ -535,7 +535,7 @@ fn collect(source: &Path) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// 마지막 전체 확인 뒤 정해진 날이 지났거나 기록이 없으면 true.
+/// true if the set number of days has passed since the last full verification, or there is no record.
 fn full_verify_due(work: &Path) -> bool {
     #[derive(Deserialize)]
     struct Verified {
@@ -547,9 +547,9 @@ fn full_verify_due(work: &Path) -> bool {
     }
 }
 
-/// 이미 같은 내용으로 복사돼 있는지 확인한다. 파일 내용은 복사할 때 해시를 확인했으므로 평소에는
-/// 크기만 본다. 원본이 사본보다 나중에 바뀌었거나(손상 복구 등) `verify` 가 true 면 사본의 해시를
-/// 다시 계산해, 크기는 같지만 내용이 다른 사본을 찾는다.
+/// Checks whether the file is already copied with the same content. Contents were hash-checked when copied,
+/// so normally only the size is compared. If the original is newer than the copy (e.g. repaired) or `verify` is
+/// true, the copy is re-hashed to find copies with the same size but different content.
 fn is_copied(path: &Path, entry: &Entry, verify: bool) -> bool {
     let Ok(md) = fs::metadata(path) else {
         return false;
@@ -571,7 +571,7 @@ fn is_copied(path: &Path, entry: &Entry, verify: bool) -> bool {
     }
 }
 
-/// 임시 이름으로 복사하고 원본과 같은지 확인한 뒤 이름을 바꾼다.
+/// Copies under a temporary name, verifies against the original, then renames.
 fn copy_entry(work: &Path, entry: &Entry) -> Result<()> {
     let path = work.join(&entry.rel);
     let parent = path.parent().context(crate::lang::pick("상위 폴더가 없습니다", "No parent folder"))?;
@@ -606,7 +606,7 @@ fn copy_entry(work: &Path, entry: &Entry) -> Result<()> {
     copied
 }
 
-/// 원본에 없는 파일을 사본에서 지운다. 원본 전체를 복사하는 방식에서만 쓴다.
+/// Deletes files from the copy that are not in the original. Used only in full-copy mode.
 fn remove_extra_files(work: &Path, entries: &[Entry]) -> Result<()> {
     let keep: BTreeSet<&Path> = entries.iter().map(|entry| entry.rel.as_path()).collect();
     for file in WalkDir::new(work).min_depth(1).contents_first(true) {
@@ -615,7 +615,7 @@ fn remove_extra_files(work: &Path, entries: &[Entry]) -> Result<()> {
         if file.file_type().is_file() && !keep.contains(rel) && rel != Path::new(COMPLETE_FILE) {
             fs::remove_file(file.path()).with_context(|| format!("remove {:?}", file.path()))?;
         } else if file.file_type().is_dir() {
-            // 비어 있지 않은 폴더는 지워지지 않는다.
+            // Non-empty folders are not removed.
             let _ = fs::remove_dir(file.path());
         }
     }
@@ -628,18 +628,18 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// 최종 사본 폴더와 지금 복사할 폴더. 멈췄던 복사가 있으면 그 폴더를 이어서 쓴다.
+/// The final copy folder and the folder to copy into now. An interrupted copy folder is reused.
 fn prepare(dest: &Path, mode: BackupMode) -> Result<(PathBuf, PathBuf)> {
     let base = dest.join(BACKUP_DIR);
     match mode {
         BackupMode::Incremental => {
             fs::create_dir_all(&base)?;
-            // 끝까지 복사한 사본인지 알 수 없게 되므로, 끝났다는 기록은 복사를 마친 뒤 다시 쓴다.
+            // The copy is incomplete while being updated, so remove the completion record and rewrite it after copying.
             let _ = fs::remove_file(base.join(COMPLETE_FILE));
             Ok((base.clone(), base))
         }
         BackupMode::Replace => {
-            // 바꾸는 도중에 멈췄으면 기존 사본을 먼저 원래 이름으로 돌려놓는다.
+            // If interrupted during the swap, first restore the existing copy to its original name.
             let old = with_suffix(&base, OLD);
             if old.exists() {
                 if base.join(COMPLETE_FILE).is_file() {
@@ -676,7 +676,7 @@ fn prepare(dest: &Path, mode: BackupMode) -> Result<(PathBuf, PathBuf)> {
     }
 }
 
-/// 날짜별 사본 폴더(끝난 것과 복사 중인 것).
+/// Dated copy folders (completed and in progress).
 fn dated(dest: &Path) -> Result<Vec<PathBuf>> {
     let prefix = format!("{BACKUP_DIR}_");
     let mut found = Vec::new();
@@ -690,7 +690,7 @@ fn dated(dest: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// 확인을 마친 사본을 최종 이름으로 바꾸고, 필요하면 오래된 사본을 지운다.
+/// Renames the verified copy to its final name and deletes old copies if needed.
 fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) -> Result<Vec<PathBuf>> {
     match settings.mode {
         BackupMode::Incremental => Ok(Vec::new()),
@@ -703,7 +703,7 @@ fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) ->
                 let _ = fs::rename(&old, folder);
                 return Err(e).with_context(|| format!("rename {work:?}"));
             }
-            // 새 사본의 이름이 디스크에 내려간 뒤에 이전 사본을 지운다.
+            // Delete the previous copy only after the new copy's name is flushed to disk.
             if let Some(parent) = folder.parent() {
                 durable::sync_dir(parent);
             }
@@ -721,7 +721,7 @@ fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) ->
                 .collect();
             let mut removed = Vec::new();
             if settings.keep > 0 {
-                // 방금 만든 사본은 남긴다. 이름에 날짜가 들어 있어 이름순이 시간순이다.
+                // Keep the copy just made. Names contain the date, so name order is time order.
                 done.retain(|path| path != folder);
                 let excess = (done.len() + 1).saturating_sub(settings.keep as usize);
                 for old in done.into_iter().take(excess) {
@@ -734,7 +734,7 @@ fn finish(dest: &Path, folder: &Path, work: &Path, settings: &BackupSettings) ->
     }
 }
 
-/// 테스트와 화면에서 쓰는 현재 시각. 초 단위 이하는 버린다.
+/// Current time used by tests and the UI. Sub-second precision is dropped.
 pub fn now() -> NaiveDateTime {
     let now = Local::now().naive_local();
     now.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(now)

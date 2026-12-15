@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 등록 해제할 때 프로젝트의 백업 데이터까지 지운다.
+//! Deletes a project's backup data when it is unregistered.
 //!
-//! 지울 폴더는 화면에서 받은 경로가 아니라 프로젝트의 연결 파일과 보관소 설정으로 다시 계산하고,
-//! 설정된 보관소의 `projects/{uuid}` 바로 아래이거나 프로젝트 안의 `.foldersvn` 일 때만 지운다.
+//! The folder to delete is recomputed from the project's link file and storage settings, not taken from the UI,
+//! and is deleted only if it is directly under `projects/{uuid}` of the configured storage or is `.foldersvn` in the project.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -14,37 +14,37 @@ use std::path::{Path, PathBuf};
 use crate::central::{CentralConfig, LINK_FILE, PROJECTS_SUBDIR, ProjectLink, storage_exists};
 use crate::repo::Repo;
 
-/// 지우기 전에 보여주는 내용과 실제로 지울 위치.
+/// What is shown before deletion and the actual locations to delete.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RemovalPlan {
     pub project_root: PathBuf,
-    /// 지울 백업 데이터 폴더.
+    /// Backup data folder to delete.
     pub storage: PathBuf,
-    /// 지울 연결 파일. 프로젝트 안에 백업 데이터가 있는 방식이면 None.
+    /// Link file to delete. None when the backup data lives inside the project.
     pub link: Option<PathBuf>,
     pub files: u64,
     pub bytes: u64,
     pub snapshots: usize,
-    /// 중요 표시한 파일·폴더.
+    /// Files and folders marked important.
     pub marks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RemovalOutcome {
     pub freed_bytes: u64,
-    /// 다 지우지 못했을 때의 안내.
+    /// Notices for anything that could not be deleted.
     pub warnings: Vec<String>,
 }
 
-/// 저장된 보관소 설정과 등록 목록으로 계산한다.
+/// Computed from the saved storage settings and the registry.
 pub fn plan_removal(project_root: &Path) -> Result<RemovalPlan> {
     let central_root = CentralConfig::load()?.central_root;
     let registered = crate::registry::Registry::load()?.projects;
     plan_removal_with(project_root, central_root.as_deref(), &registered)
 }
 
-/// `registered` 는 등록된 프로젝트 목록이다. 같은 백업 데이터를 쓰는 다른 프로젝트가 있으면 지우지
-/// 않는다(연결 파일째 복사한 폴더).
+/// `registered` is the list of registered projects. Nothing is deleted if another project uses the same
+/// backup data (a folder copied together with its link file).
 pub fn plan_removal_with(
     project_root: &Path,
     central_root: Option<&Path>,
@@ -107,7 +107,7 @@ pub fn plan_removal_with(
     })
 }
 
-/// 연결 파일이 가리키는 폴더가 설정된 보관소의 `projects/{uuid}` 바로 아래인지 확인한다.
+/// Checks that the folder the link file points to is directly under `projects/{uuid}` of the configured storage.
 fn central_storage(link: &ProjectLink, central_root: Option<&Path>) -> Result<PathBuf> {
     uuid::Uuid::parse_str(&link.project_id)
         .map_err(|_| anyhow!("{}", crate::tr!("{LINK_FILE} 의 프로젝트 번호가 올바르지 않습니다: {}", "The project ID in {LINK_FILE} is invalid: {}", link.project_id)))?;
@@ -133,7 +133,7 @@ fn central_storage(link: &ProjectLink, central_root: Option<&Path>) -> Result<Pa
     Ok(canon)
 }
 
-/// 바로가기(심볼릭 링크·정션)가 아닌 실제 폴더인지 확인한다.
+/// Checks that this is a real folder, not a shortcut (symbolic link or junction).
 fn ensure_real_dir(path: &Path) -> Result<()> {
     let md = fs::symlink_metadata(path)
         .with_context(|| crate::tr!("백업 데이터 폴더를 찾을 수 없습니다: {}", "Cannot find the backup data folder: {}", path.display()))?;
@@ -167,13 +167,13 @@ fn measure(dir: &Path) -> (u64, u64) {
     (files, bytes)
 }
 
-/// 이름을 바꾼 뒤 지우는 중인 백업 데이터 폴더의 이름 끝.
+/// Name suffix of a backup data folder that has been renamed and is being deleted.
 pub const DELETING_SUFFIX: &str = ".deleting";
 
-/// `plan` 의 백업 데이터를 지운다. 감시와 다른 작업을 멈춘 뒤 불러야 한다.
+/// Deletes the backup data of `plan`. Call only after stopping the watcher and other tasks.
 ///
-/// 먼저 폴더 이름을 바꿔 열려 있는 파일이 있으면 아무것도 지우지 않고 실패한다. 이름을 바꾼 뒤에는
-/// 연결 파일을 지우고 폴더를 지운다. 그 뒤의 실패는 경고로 돌려준다.
+/// The folder is renamed first; if any file in it is open, this fails without deleting anything. After the
+/// rename, the link file and then the folder are deleted. Later failures are returned as warnings.
 pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
     let current = plan_removal_with_same_target(plan)?;
     let parent = current
@@ -204,7 +204,7 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
             link.display()
         ));
     }
-    // 다 지우지 못해도 보관소의 프로젝트 목록에 다시 나타나지 않도록 설명 파일부터 지운다.
+    // Delete the description file first so the project does not reappear in the storage list even if deletion is incomplete.
     let _ = fs::remove_file(deleting.join(crate::central::PROJECT_META_FILE));
     let (freed, error) = delete_with_progress(&deleting, plan);
     outcome.freed_bytes = freed;
@@ -217,8 +217,8 @@ pub fn remove_storage(plan: &RemovalPlan) -> Result<RemovalOutcome> {
     Ok(outcome)
 }
 
-/// 파일을 하나씩 지우며 진행 상황을 알린다. 지우지 못한 파일이 있어도 나머지는 계속 지우고,
-/// 지운 용량과 첫 오류를 돌려준다.
+/// Deletes files one by one and reports progress. Continues past files that cannot be deleted, and
+/// returns the bytes freed and the first error.
 fn delete_with_progress(dir: &Path, plan: &RemovalPlan) -> (u64, Option<String>) {
     use crate::progress::{Amount, Phase, report};
     let mut amount = Amount {
@@ -261,7 +261,7 @@ fn delete_with_progress(dir: &Path, plan: &RemovalPlan) -> (u64, Option<String>)
     (freed, if dir.exists() { error.or(Some(crate::lang::pick("폴더가 남아 있습니다", "The folder still remains").into())) } else { None })
 }
 
-/// 확인한 뒤 연결이 바뀌었으면 지우지 않는다.
+/// Does not delete if the link has changed since it was checked.
 fn plan_removal_with_same_target(plan: &RemovalPlan) -> Result<PathBuf> {
     let storage = match ProjectLink::load(&plan.project_root)? {
         Some(link) => {

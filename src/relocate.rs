@@ -1,18 +1,18 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 중앙 저장소 위치 변경.
+//! Moving the central storage location.
 //!
-//! 이동은 다음 순서를 지킨다. 원본은 링크와 설정이 모두 바뀐 뒤에만 지운다.
-//! 1. 대상 충돌과 여유 공간 확인
-//! 2. 프로젝트별 이동 (같은 볼륨은 rename, 그 외는 복사 후 내용 비교)
-//! 3. 프로젝트 링크 변경
-//! 4. 전역 설정 저장 (`commit`)
-//! 5. 복사한 프로젝트의 원본 삭제
+//! A move follows this order. Originals are deleted only after all links and settings are updated.
+//! 1. Check target conflicts and free space
+//! 2. Move each project (rename on the same volume, otherwise copy and compare contents)
+//! 3. Update project links
+//! 4. Save global settings (`commit`)
+//! 5. Delete the originals of copied projects
 //!
-//! 1~4 중 실패하면 역순으로 되돌린다.
+//! A failure in steps 1-4 is rolled back in reverse order.
 //!
-//! 탐색기로 옮겼거나 드라이브 문자가 바뀐 보관소는 데이터를 옮기지 않고 링크만 다시 연결한다.
+//! A storage folder moved in Explorer or whose drive letter changed is relinked without moving data.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ use crate::metadata::SnapshotStore;
 use crate::progress::{self, Amount, Phase};
 use crate::snapshot::ObjectStore;
 
-/// 클러스터 단위 할당으로 실제 사용량이 파일 크기 합보다 커지는 것을 감안한 파일당 여유분.
+/// Per-file allowance for cluster allocation making actual usage exceed the sum of file sizes.
 pub(crate) const PER_FILE_SLACK: u64 = 4096;
 pub(crate) const FREE_SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 
@@ -41,11 +41,11 @@ pub(crate) const FREE_SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 pub struct ProjectMove {
     pub id: String,
     pub src_root: PathBuf,
-    /// 이 저장소를 가리키는 링크 파일이 있는 프로젝트 폴더.
+    /// Project folders with a link file pointing at this storage folder.
     pub holders: Vec<PathBuf>,
     pub bytes: u64,
     pub files: u64,
-    /// 복사할 때 필요한 공간 (파일 크기 합 + 파일당 여유분).
+    /// Space needed to copy (sum of file sizes + per-file allowance).
     pub copy_bytes: u64,
 }
 
@@ -59,20 +59,20 @@ impl ProjectMove {
 pub struct MovePlan {
     pub projects: Vec<ProjectMove>,
     pub total_bytes: u64,
-    /// 대상 볼륨에 필요한 여유 공간. 같은 볼륨 안의 이동이면 0.
+    /// Free space required on the target volume. 0 for a move within the same volume.
     pub required_bytes: u64,
-    /// 링크는 있지만 저장소 데이터를 찾을 수 없는 프로젝트.
+    /// Projects that have a link but whose storage data cannot be found.
     pub broken: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
 pub struct MoveOutcome {
     pub moved: usize,
-    /// 이동은 끝났지만 지우지 못한 원본.
+    /// Originals that could not be deleted after the move completed.
     pub leftovers: Vec<PathBuf>,
 }
 
-/// 저장소로 쓸 수 없는 위치를 거부한다. `new_root` 는 정규화된 경로여야 한다.
+/// Rejects locations that cannot be used as storage. `new_root` must be a canonical path.
 pub fn validate_central_location(new_root: &Path, registered: &[PathBuf]) -> Result<()> {
     if is_inside_central_projects(new_root) {
         return Err(anyhow!("{}", crate::tr!(
@@ -93,38 +93,38 @@ pub fn validate_central_location(new_root: &Path, registered: &[PathBuf]) -> Res
     Ok(())
 }
 
-/// 상위 보관소의 `projects/` 안인지 확인한다.
-/// 상위 폴더에 `central.json` 이 있다는 이유만으로 거부하면, 드라이브 루트를 보관소로
-/// 지정했을 때 같은 드라이브의 다른 폴더로 바꿀 수 없다.
+/// Checks whether the path is inside `projects/` of an enclosing storage folder.
+/// Rejecting merely because a parent has `central.json` would prevent moving from a drive root used as
+/// storage to another folder on the same drive.
 pub fn is_inside_central_projects(path: &Path) -> bool {
     path.ancestors().skip(1).any(|root| {
         root.join(CENTRAL_META_FILE).is_file() && path.starts_with(root.join(PROJECTS_SUBDIR))
     })
 }
 
-/// 다시 연결할 프로젝트와, 사용자가 같은 보관소인지 판단할 정보.
+/// A project to relink, with information for judging whether it is the same storage folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReconnectProject {
     pub project: PathBuf,
     pub id: String,
     pub snapshots: usize,
-    /// 마지막 정상 회차의 번호와 저장 시각. 정상인 회차가 없으면 None.
+    /// Number and save time of the last intact snapshot. None if no snapshot is intact.
     pub latest: Option<(u64, String)>,
-    /// 마지막 회차에 필요하지만 없는 데이터 수. 복사가 덜 된 보관소일 수 있다.
+    /// Number of data items the last snapshot needs but are missing. The storage copy may be incomplete.
     pub missing_data: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReconnectPlan {
     pub root: PathBuf,
-    /// `root` 가 보관소 형식인지 여부.
+    /// Whether `root` has the storage folder layout.
     pub is_central_root: bool,
     pub projects: Vec<ReconnectProject>,
-    /// 연결이 끊겼지만 `root` 에 이력이 없거나 읽을 수 없는 프로젝트.
+    /// Disconnected projects with no history in `root`, or whose history cannot be read.
     pub unresolved: Vec<PathBuf>,
 }
 
-/// 링크가 가리키는 저장소가 없는 프로젝트. 링크가 없거나 읽을 수 없으면 넣지 않는다.
+/// Projects whose link points at a missing storage folder. Missing or unreadable links are skipped.
 pub fn missing_projects(projects: &[PathBuf]) -> Vec<PathBuf> {
     projects
         .iter()
@@ -139,8 +139,8 @@ fn disconnected_id(project: &Path) -> Option<String> {
     (!storage_exists(&storage)).then_some(link.project_id)
 }
 
-/// `new_root` 에서 이력을 이어갈 수 있는 프로젝트를 찾는다. 연결된 프로젝트는 대상이 아니다.
-/// 링크와 설정, 원본은 바꾸지 않는다.
+/// Finds projects whose history can continue in `new_root`. Connected projects are not candidates.
+/// Links, settings and originals are not changed.
 pub fn plan_reconnect(new_root: &Path, registered: &[PathBuf]) -> Result<ReconnectPlan> {
     let root = fs::canonicalize(new_root)
         .with_context(|| crate::tr!("선택한 폴더를 열 수 없습니다: {new_root:?}", "Cannot open the selected folder: {new_root:?}"))?;
@@ -152,7 +152,7 @@ pub fn plan_reconnect(new_root: &Path, registered: &[PathBuf]) -> Result<Reconne
         unresolved: Vec::new(),
         root,
     };
-    // 등록을 해제한 폴더도 링크가 남아 있으면 다시 등록할 때 이력을 이어갈 수 있게 한다.
+    // Unregistered folders whose link remains are included, so history continues when re-registered.
     let mut candidates = missing_projects(registered);
     for meta in scan_central_projects(&plan.root)? {
         if let Ok(path) = fs::canonicalize(&meta.source_path)
@@ -200,8 +200,8 @@ fn inspect_storage(root: &Path, id: &str) -> Result<StorageInfo> {
     Ok((count, Some((snap.id, time)), missing))
 }
 
-/// 확인한 계획대로 링크를 바꾼다. 데이터는 옮기지 않는다. `commit` 은 전역 설정 저장이며,
-/// 실패하면 링크를 모두 되돌린다. 없는 데이터가 있으면 `accept_missing` 이 true 여야 한다.
+/// Updates links per the checked plan without moving data. `commit` saves global settings;
+/// on failure all links are restored. If data is missing, `accept_missing` must be true.
 pub fn execute_reconnect(
     approved: &ReconnectPlan,
     registered: &[PathBuf],
@@ -252,7 +252,7 @@ fn set_link(holder: &Path, id: &str, root: &Path, undo: &mut Undo) -> Result<()>
     Ok(())
 }
 
-/// 링크가 `new_root` 의 실제 저장소를 가리키지 않으면 true. 로컬 모드 프로젝트는 대상이 아니다.
+/// true if the link does not point at the actual storage in `new_root`. Local-mode projects are excluded.
 pub fn needs_restart(project: &Path, new_root: &Path) -> bool {
     match ProjectLink::load(project) {
         Ok(Some(link)) => {
@@ -263,7 +263,7 @@ pub fn needs_restart(project: &Path, new_root: &Path) -> bool {
     }
 }
 
-/// 이동 대상과 필요 용량을 계산한다. 디스크에 쓰지 않는다.
+/// Computes what to move and the space required. Writes nothing to disk.
 pub fn plan_move(
     old_root: Option<&Path>,
     new_root: &Path,
@@ -348,7 +348,7 @@ pub fn plan_move(
     Ok(plan)
 }
 
-/// 계획대로 이동한다. `commit` 은 전역 설정 저장이며, 실패하면 이동 전체를 되돌린다.
+/// Moves per the plan. `commit` saves global settings; on failure the whole move is rolled back.
 pub fn execute_move(
     plan: &MovePlan,
     new_root: &Path,
@@ -357,7 +357,7 @@ pub fn execute_move(
     execute_move_with(plan, new_root, false, commit)
 }
 
-/// `force_copy` 는 볼륨이 하나뿐인 환경에서 복사 경로를 검증하기 위한 옵션이다.
+/// `force_copy` exercises the copy path on systems with only one volume.
 #[doc(hidden)]
 pub fn execute_move_with(
     plan: &MovePlan,
@@ -436,7 +436,7 @@ fn apply(plan: &MovePlan, new_root: &Path, force_copy: bool, undo: &mut Undo) ->
     for item in &plan.projects {
         let src = item.src();
         let dest = project_dir(new_root, &item.id);
-        // rename 은 빈 대상 폴더를 덮어쓸 수 있으므로 직전에 다시 확인한다.
+        // rename can replace an empty target folder, so check again right before it.
         if dest.exists() {
             return Err(anyhow!("{}", crate::tr!("대상 폴더가 이미 있습니다: {}", "The target folder already exists: {}", dest.display())));
         }
@@ -466,7 +466,7 @@ fn apply(plan: &MovePlan, new_root: &Path, force_copy: bool, undo: &mut Undo) ->
     Ok(())
 }
 
-/// 임시 폴더에 복사하고 디스크에 내린 뒤 원본과 비교하고 최종 이름으로 바꾼다.
+/// Copies to a temporary folder, flushes to disk, compares with the original and renames to the final name.
 fn copy_verified(
     src: &Path,
     dest: &Path,
@@ -480,7 +480,7 @@ fn copy_verified(
     copy_verified_via(src, dest, &partial, on_progress)
 }
 
-/// 2026-12-03: `partial` 을 임시 폴더로 쓰는 [`copy_verified`]. 중단 뒤 정리할 수 있게 호출자가 위치를 기록한다.
+/// 2026-12-03: [`copy_verified`] using `partial` as the temporary folder. The caller records its location for cleanup after an interruption.
 pub(crate) fn copy_verified_via(
     src: &Path,
     dest: &Path,
@@ -498,11 +498,11 @@ pub(crate) fn copy_verified_via(
             if entry.file_type().is_dir() {
                 fs::create_dir_all(&target)?;
             } else if entry.file_type().is_file() {
-                // 큰 파일을 복사하는 동안에도 어떤 파일인지 보이도록 먼저 알린다.
+                // Report the file first so it is visible even while a large file is copying.
                 on_progress(files, bytes, rel);
                 let copied = fs::copy(entry.path(), &target)
                     .with_context(|| crate::tr!("복사 실패: {}", "Copy failed: {}", entry.path().display()))?;
-                // 원본은 이동이 끝나면 지우므로 복사본이 디스크에 내려가 있어야 한다.
+                // The original is deleted after the move, so the copy must be flushed to disk.
                 sync_copied(&target)?;
                 if !same_content(entry.path(), &target)? {
                     return Err(anyhow!("{}", crate::tr!(
@@ -532,7 +532,7 @@ pub(crate) fn copy_verified_via(
     result
 }
 
-/// 2026-12-03: 윈도우는 읽기 전용 파일을 쓰기 핸들로 열 수 없어 디스크 기록이 실패한다. 속성을 잠시 풀고 기록한 뒤 되돌린다.
+/// 2026-12-03: Windows cannot open a read-only file with a write handle, so flushing fails. Clear the attribute, flush, then restore it.
 fn sync_copied(path: &Path) -> Result<()> {
     let perms = fs::metadata(path)?.permissions();
     if !perms.readonly() {
@@ -591,7 +591,7 @@ fn add_source(
     Ok(())
 }
 
-/// ID 는 이동·삭제 경로에 쓰이므로 정규 형식의 UUID 만 허용한다 (`..` 등 경로 조작 차단).
+/// The ID is used in move and delete paths, so only canonical UUIDs are accepted (blocks `..` and other path tricks).
 fn is_project_storage(root: &Path, id: &str) -> bool {
     let valid_id = Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id);
     valid_id
@@ -624,8 +624,8 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// 정규화된 경로의 드라이브 또는 UNC 공유. 폴더에 마운트된 볼륨은 구분하지 못하며,
-/// 이 경우 rename 이 실패하고 복사 직전에 여유 공간을 다시 확인한다.
+/// Drive or UNC share of a canonical path. Volumes mounted on folders are not distinguished;
+/// in that case rename fails and free space is checked again right before copying.
 pub(crate) fn volume_of(path: &Path) -> Option<OsString> {
     let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match canon.components().next() {
@@ -647,7 +647,7 @@ pub(crate) fn ensure_free(path: &Path, required: u64) -> Result<()> {
     Ok(())
 }
 
-/// 현재 사용자가 쓸 수 있는 여유 공간. 사용자별 할당량이 있으면 할당량 기준이다.
+/// Free space available to the current user. Per-user quotas are taken into account.
 #[cfg(windows)]
 pub fn free_bytes(path: &Path) -> Result<u64> {
     use std::os::windows::ffi::OsStrExt;
@@ -662,7 +662,7 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
         ) -> i32;
     }
 
-    // UNC 경로는 끝에 역슬래시가 있어야 한다.
+    // UNC paths need a trailing backslash.
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     if wide.last() != Some(&(b'\\' as u16)) {
         wide.push(b'\\' as u16);
@@ -670,7 +670,7 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     wide.push(0);
 
     let mut available = 0u64;
-    // SAFETY: `wide` 는 NUL 로 끝나고, 출력 포인터는 유효하거나 API 가 허용하는 NULL 이다.
+    // SAFETY: `wide` is NUL-terminated, and the output pointers are valid or NULL where the API allows.
     let ok = unsafe {
         GetDiskFreeSpaceExW(
             wide.as_ptr(),

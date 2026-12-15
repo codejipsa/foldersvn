@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 최초 확정 여부와 백업 제외 목록.
+//! Initial confirmation state and backup exclude list.
 //!
-//! 저장: `{storage_root}/backup_policy.json`. 파일이 없으면 이미 확정됐고 제외 항목이 없는
-//! 것으로 본다. 감시 스레드가 오래 열어둔 `Repo` 에도 바로 반영되도록 작업할 때마다 다시 읽는다.
+//! Stored in `{storage_root}/backup_policy.json`. A missing file means already confirmed with no
+//! excludes. Re-read on every operation so a `Repo` held open by the watcher thread sees changes at once.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -15,23 +15,23 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupPolicy {
-    /// 최초 확정 전이면 첫 스냅샷 이후의 자동 스냅샷을 만들지 않는다.
+    /// Before initial confirmation, no automatic snapshots are made after the first snapshot.
     #[serde(default)]
     pub awaiting_baseline: bool,
-    /// 프로젝트 루트 기준 상대 경로. 폴더면 하위 전체를 제외한다.
+    /// Paths relative to the project root. A folder excludes everything below it.
     #[serde(default)]
     pub excluded: BTreeSet<String>,
-    /// 백업 데이터를 지울 때마다 늘어난다. 값이 바뀌면 지워진 데이터를 가리킬 수 있는
-    /// 해시 캐시를 버려야 한다.
+    /// Incremented each time backup data is deleted. When it changes, the hash cache, which may
+    /// point at deleted data, must be discarded.
     #[serde(default)]
     pub objects_generation: u64,
-    /// 회차를 삭제할 때 기록한 가장 큰 번호. 삭제한 번호를 다시 쓰지 않기 위해 사용한다.
+    /// Highest snapshot number recorded at deletion. Used so deleted numbers are never reused.
     #[serde(default)]
     pub last_snapshot_id: u64,
-    /// true 면 탐색기용 `latest` 복사본을 만들지 않는다.
+    /// If true, the `latest` copy for Explorer is not created.
     #[serde(default)]
     pub mirror_disabled: bool,
-    /// true 면 앱을 켤 때 꺼져 있던 동안의 변경을 확인하지 않는다. 실시간 감시는 그대로 한다.
+    /// If true, changes made while the app was off are not checked at startup. Live watching continues.
     #[serde(default)]
     pub skip_startup_check: bool,
 }
@@ -41,7 +41,7 @@ impl BackupPolicy {
         storage_root.join("backup_policy.json")
     }
 
-    /// 손상된 파일을 기본값으로 처리하면 제외한 파일이 다시 저장되므로 오류를 반환한다.
+    /// Treating a corrupt file as default would save excluded files again, so an error is returned.
     pub fn load(storage_root: &Path) -> Result<Self> {
         let path = Self::path_in(storage_root);
         match fs::read(&path) {
@@ -67,14 +67,14 @@ impl BackupPolicy {
     }
 }
 
-/// 제외 항목 앞에 붙이면 "제외한 폴더 안에서 이 경로는 백업한다"는 예외가 된다.
-/// 윈도우 파일 이름에 쓸 수 없는 글자라 실제 파일 이름과 헷갈리지 않는다.
+/// Prefixed to an exclude entry, it marks an exception: "back up this path inside an excluded folder".
+/// The character is invalid in Windows file names, so it cannot be confused with a real name.
 pub const INCLUDE_PREFIX: char = '|';
 
-/// 제외 경로 검사. 윈도우에서는 대소문자만 다른 이름이 같은 파일이므로 구분하지 않는다.
+/// Exclude matching. Case-insensitive, since names differing only in case are the same file on Windows.
 ///
-/// 경로 자신이나 상위 폴더에 붙은 규칙 중 가장 깊은 것을 따른다. 제외한 폴더 안의 예외
-/// (`|경로`)는 다시 백업하고, 예외 안에서 다시 제외할 수도 있다.
+/// The deepest rule on the path itself or a parent applies. An exception inside an excluded folder
+/// (`|path`) is backed up again, and can itself contain further excludes.
 #[derive(Default)]
 pub struct PathFilter {
     excluded: HashSet<String>,
@@ -101,8 +101,8 @@ impl PathFilter {
         self.excluded.is_empty()
     }
 
-    /// 경로가 제외됐는지 확인한다. 제외한 폴더라도 안에 예외가 있으면 그 폴더 자체는 제외하지
-    /// 않는다. 폴더를 열어 예외만 백업하고, 나머지는 각 항목을 검사할 때 제외한다.
+    /// Checks whether a path is excluded. An excluded folder that contains exceptions is not itself
+    /// excluded: it is walked so the exceptions are backed up, and the rest is excluded per entry.
     pub fn matches(&self, rel: &str) -> bool {
         if self.excluded.is_empty() {
             return false;
@@ -115,7 +115,7 @@ impl PathFilter {
         !self.included.iter().any(|inc| inc.starts_with(&prefix))
     }
 
-    /// 경로 자신과 상위 폴더의 규칙 중 가장 깊은 것이 제외인지.
+    /// Whether the deepest rule on the path itself or its parents is an exclude.
     fn rule_excludes(&self, rel: &str) -> bool {
         let ends = rel.match_indices('/').map(|(end, _)| end).chain([rel.len()]);
         let mut excluded = false;
@@ -132,9 +132,9 @@ impl PathFilter {
     }
 }
 
-/// 화면에서 받은 경로의 형식을 통일하고, 결과가 달라지지 않는 항목은 뺀다(이미 제외된 폴더 안의
-/// 제외, 제외되지 않은 곳의 예외). 같은 경로에 제외와 예외가 함께 있으면 제외를 따른다.
-/// 프로젝트 루트 전체나 바깥을 가리키는 경로는 거부한다.
+/// Normalizes paths from the UI and drops entries that change nothing (excludes inside an already
+/// excluded folder, exceptions outside one). If a path has both an exclude and an exception, exclude wins.
+/// Paths pointing at the whole project root or outside it are rejected.
 pub fn normalize_excluded(paths: &[String]) -> Result<BTreeSet<String>> {
     let mut normalized = Vec::new();
     for raw in paths {
@@ -156,11 +156,11 @@ pub fn normalize_excluded(paths: &[String]) -> Result<BTreeSet<String>> {
         if parts.is_empty() {
             bail!("{}", crate::tr!("제외할 수 없는 경로입니다: {raw:?}", "This path cannot be excluded: {raw:?}"));
         }
-        // 같은 깊이에서는 제외를 예외보다 먼저 넣는다.
+        // At the same depth, excludes go before exceptions.
         normalized.push((parts.len(), include, parts.join("/")));
     }
 
-    // 상위 폴더를 먼저 넣어야 하위 경로가 이미 같은 상태인지 알 수 있다.
+    // Parents must go first so it is known whether a child path already has the same state.
     normalized.sort();
     let mut result = BTreeSet::new();
     let mut filter = PathFilter::default();

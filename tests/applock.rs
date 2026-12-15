@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 앱 잠금 번호 테스트. 임시 폴더만 사용한다.
+//! App lock PIN tests. Uses temp folders only.
 
 use std::fs;
 
@@ -25,7 +25,7 @@ fn pin_is_never_stored_in_plain_text_and_must_match() {
     assert!(lock.enabled && lock.verify("4821") && !lock.verify("4822") && !lock.verify(""));
     assert_eq!(lock.idle_minutes, 10);
 
-    // 바꾸거나 끌 때는 지금 번호가 필요하다.
+    // Changing or disabling requires the current PIN.
     let mut lock = lock;
     assert!(lock.set_pin(None, "1111").is_err());
     assert!(lock.set_pin(Some("0000"), "1111").is_err());
@@ -38,7 +38,7 @@ fn pin_is_never_stored_in_plain_text_and_must_match() {
     for bad in ["123", "12345", "12a4", "", " 123", "１２３４"] {
         assert!(check_pin(bad).is_err(), "{bad}");
     }
-    // 같은 번호라도 저장할 때마다 섞는 값이 달라 결과가 다르다.
+    // The salt differs on every save, so the same PIN gives a different result.
     let (mut a, mut b) = (LockSettings::default(), LockSettings::default());
     a.set_pin(None, "4821").unwrap();
     b.set_pin(None, "4821").unwrap();

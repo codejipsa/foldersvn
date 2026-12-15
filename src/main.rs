@@ -114,7 +114,7 @@ fn main() -> Result<()> {
         }
         Commands::Rollback { id, path } => {
             let repo = Repo::open(&path)?;
-            // 화면과 같이 바꾸기 전 상태를 회차로 남기고 되돌리기 기록을 쌓는다.
+            // As in the UI, save the state before the change as a snapshot and push an undo record.
             let outcome = repo.rollback_with_autosave(id)?;
             match outcome.autosave_id {
                 Some(saved) => println!("{}", foldersvn::tr!("롤백 전 상태를 스냅샷 #{saved} 로 저장했습니다.", "Saved the state before the rollback as snapshot #{saved}.")),

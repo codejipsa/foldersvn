@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 진행 상황 보고 테스트. 임시 폴더만 사용한다.
+//! Progress reporting tests. Uses temporary folders only.
 
 use std::cell::RefCell;
 use std::fs;
@@ -44,7 +44,7 @@ fn record<T>(work: impl FnOnce() -> T) -> (T, Vec<Progress>) {
     (result, events)
 }
 
-/// 해당 단계가 전체 파일 수까지 순서대로 올라갔는지 확인하고 마지막 값을 반환한다.
+/// Checks that the phase counted up in order to the total file count and returns the last value.
 fn assert_complete(events: &[Progress], phase: Phase, files: u64) -> Progress {
     let steps: Vec<_> = events.iter().filter(|p| p.phase == phase).collect();
     for p in &steps {
@@ -81,11 +81,11 @@ fn snapshot_and_restore_report_actual_file_counts() {
 
     fs::write(w.0.join("0.txt"), "changed").unwrap();
     let (_, events) = record(|| repo.rollback_with_autosave(id).unwrap());
-    // 달라진 파일만 검사하고 복원한다.
+    // Only changed files are checked and restored.
     assert_complete(&events, Phase::Verify, 1);
     assert_complete(&events, Phase::Restore, 1);
 
-    // 보고가 끝난 뒤의 작업은 이전 보고 함수를 호출하지 않는다.
+    // Work after reporting has ended does not call the earlier report callback.
     let (_, events) = record(|| ());
     repo.create_snapshot("silent").unwrap();
     assert!(events.is_empty());

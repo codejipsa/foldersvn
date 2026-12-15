@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 회차 비교: 두 스냅샷 사이에 달라진 파일과 폴더를 크기와 함께 구한다.
+//! Snapshot comparison: files and folders changed between two snapshots, with sizes.
 
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -24,7 +24,7 @@ pub struct Change {
     pub path: String,
     pub kind: ChangeKind,
     pub is_folder: bool,
-    /// 기준 회차에서의 크기. 파일이 없었거나 백업 데이터가 없으면 None.
+    /// Size in the base snapshot. None if the file did not exist or has no backup data.
     pub before_size: Option<u64>,
     pub after_size: Option<u64>,
 }
@@ -32,21 +32,21 @@ pub struct Change {
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
     pub snapshot_id: u64,
-    /// 비교한 이전 회차. 없으면 모든 파일이 추가된 것으로 본다.
+    /// Earlier snapshot compared against. If absent, every file counts as added.
     pub base_id: Option<u64>,
     pub changes: Vec<Change>,
-    /// 기준 회차에 없던 내용의 크기. 같은 내용은 한 번만 센다.
+    /// Size of content not present in the base snapshot. Identical content is counted once.
     pub new_bytes: u64,
 }
 
-/// `base` 이후 `target` 에서 달라진 파일과 폴더. `base` 가 없으면 모든 파일을 추가로 본다.
+/// Files and folders changed in `target` since `base`. Without `base`, every file counts as added.
 pub fn changes_between(base: Option<&Snapshot>, target: &Snapshot) -> FileChanges {
     let excluded = PathFilter::new(&target.excluded);
     compare_states(base, &target.files, target.folders().as_ref(), &excluded)
 }
 
 impl Repo {
-    /// `base_id` 가 None 이면 손상되지 않은 직전 회차와 비교한다.
+    /// If `base_id` is None, compares with the previous intact snapshot.
     pub fn compare_snapshots(&self, snapshot_id: u64, base_id: Option<u64>) -> Result<Comparison> {
         let target = self.snapshots.load(snapshot_id)?;
         let base = match base_id {

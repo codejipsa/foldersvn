@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 최초 확정: 첫 스냅샷에서 불필요한 파일을 빼고 자동 백업을 시작한다.
+//! Initial confirmation: drop unneeded files from the first snapshot and start automatic backup.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -15,53 +15,53 @@ use crate::policy::{PathFilter, normalize_excluded};
 use crate::progress::{self, Amount, Phase};
 use crate::repo::{Repo, is_generated};
 
-/// 정리 화면에 표시할 파일.
+/// File shown on the cleanup screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BackupFile {
     pub path: String,
     pub size: u64,
-    /// 최신 스냅샷에는 있지만 원본은 없는 파일.
+    /// Files present in the latest snapshot but missing from the original.
     pub missing: bool,
 }
 
-/// 확정하면 달라지는 내용. 사용자가 확인한 값과 실행 직전의 값이 다르면 확정하지 않는다.
+/// What confirming changes. If the value differs from the one the user reviewed, nothing is confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaselinePlan {
     pub excluded: BTreeSet<String>,
-    /// 정리할 첫 스냅샷. 첫 스냅샷만 있는 상태가 아니면 정리하지 않으므로 None.
+    /// First snapshot to clean up. None unless the first snapshot is the only one.
     pub snapshot_id: Option<u64>,
     pub kept_files: u64,
     pub removed_files: u64,
-    /// `removed_files` 중 항상 제외하는 빌드 산출물.
+    /// Build outputs in `removed_files` that are always excluded.
     pub generated_files: u64,
-    /// 빌드 산출물이 들어 있던 폴더별 파일 수. 목록에 보이지 않는 파일이 왜 빠지는지 보여주기 위해 쓴다.
+    /// File count per folder that held build outputs. Shows why files absent from the list are dropped.
     #[serde(default)]
     pub generated_folders: BTreeMap<String, u64>,
-    /// 지울 백업 데이터와 `latest` 복사본의 크기.
+    /// Size of the backup data and the `latest` copy to be deleted.
     pub freed_bytes: u64,
-    /// 원본이 없어, 백업 데이터를 지우면 되살릴 수 없는 파일.
+    /// Files with no original that cannot be recovered once their backup data is deleted.
     pub missing_originals: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BaselineOutcome {
     pub freed_bytes: u64,
-    /// 확정은 됐지만 지우지 못한 데이터가 있을 때의 안내.
+    /// Notice shown when confirmation succeeded but some data could not be deleted.
     pub warnings: Vec<String>,
 }
 
-/// 첫 스냅샷에서 뺄 파일과, 그 파일만 쓰던 백업 데이터.
+/// Files to drop from the first snapshot, and the backup data only they use.
 struct Cleanup {
-    /// 뺄 파일을 제외한 첫 스냅샷.
+    /// First snapshot without the dropped files.
     snapshot: Snapshot,
     removed: Vec<String>,
-    /// 해시별 크기.
+    /// Size per hash.
     objects: BTreeMap<String, u64>,
 }
 
 impl Repo {
-    /// 현재 파일과 최신 스냅샷의 파일을 크기와 함께 반환한다.
-    /// 다시 포함할 수 있도록 이미 제외한 파일도 넣는다.
+    /// Returns the current files and the latest snapshot's files with their sizes.
+    /// Already excluded files are included so they can be added back.
     pub fn list_backup_files(&self) -> Result<Vec<BackupFile>> {
         let mut files = BTreeMap::new();
         let mut amount = Amount::default();
@@ -70,7 +70,7 @@ impl Repo {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) if e.depth() == 0 => return Err(e.into()),
-                // 읽을 수 없는 폴더가 있어도 나머지는 정리할 수 있게 한다.
+                // An unreadable folder does not prevent cleaning up the rest.
                 Err(_) => continue,
             };
             if !entry.file_type().is_file() {
@@ -101,7 +101,7 @@ impl Repo {
             .collect())
     }
 
-    /// 아무것도 바꾸지 않고, `excluded` 로 확정할 때 달라지는 내용을 계산한다.
+    /// Computes what confirming with `excluded` changes, without modifying anything.
     pub fn plan_baseline(&self, excluded: &[String]) -> Result<BaselinePlan> {
         self.exclusive(|| Ok(self.plan_baseline_locked(excluded)?.0))
     }
@@ -127,8 +127,8 @@ impl Repo {
             freed_bytes: 0,
             missing_originals: Vec::new(),
         };
-        // 다른 스냅샷이 같은 데이터를 쓸 수 있으므로 첫 스냅샷만 있을 때만 정리한다.
-        // 목록에 잡히지 않는 파일(예: 본 파일 없이 남은 `.bak`)이 있어도 정리하지 않는다.
+        // Other snapshots may share the same data, so cleanup runs only when the first snapshot is the only one.
+        // Nothing is cleaned up if files exist outside the list (e.g. a `.bak` left without its main file).
         let [id] = ids[..] else {
             return Ok((plan, None));
         };
@@ -145,7 +145,7 @@ impl Repo {
                 .partition(|(path, _)| is_removed(path));
         snapshot.files = kept;
         if let Some(mut folders) = folders {
-            // 파일을 빼서 비게 된 폴더도 원본에는 남아 있으므로 빈 폴더로 기록한다.
+            // Folders emptied by dropping files still exist in the original, so they are recorded as empty folders.
             folders.retain(|path| !is_removed(path));
             let files = snapshot.files.keys();
             snapshot.empty_folders = Some(empty_folders(files, &folders));
@@ -171,7 +171,7 @@ impl Repo {
             }
             plan.freed_bytes += file_size(&self.mirror_path(path)).unwrap_or(0);
             if is_generated(path) {
-                // 빌드 산출물은 다시 만들 수 있으므로 원본이 없어도 알리지 않는다.
+                // Build outputs can be regenerated, so a missing original is not reported.
                 plan.generated_files += 1;
                 *plan.generated_folders.entry(generated_folder(path)).or_default() += 1;
             } else if !self.root.join(path).is_file() {
@@ -190,9 +190,9 @@ impl Repo {
         Ok((plan, Some(cleanup)))
     }
 
-    /// 제외 목록을 저장하고 첫 스냅샷을 정리한 뒤 자동 백업을 시작할 수 있게 한다.
-    /// `approved` 는 `plan_baseline` 의 결과여야 한다.
-    /// 원본이 없는 파일이 있으면 `discard_missing` 이 true 일 때만 실행한다.
+    /// Saves the exclude list, cleans up the first snapshot and allows automatic backup to start.
+    /// `approved` must be a result of `plan_baseline`.
+    /// If some files have no original, runs only when `discard_missing` is true.
     pub fn confirm_baseline(
         &self,
         approved: &BaselinePlan,
@@ -229,11 +229,11 @@ impl Repo {
             self.verify_objects(&kept)
                 .context(crate::lang::pick("첫 스냅샷을 검사하지 못해 확정하지 않았습니다.", "Could not check the first snapshot, so the baseline was not confirmed."))?;
 
-            // 중간에 중단돼도 확정 전 상태로 남도록 확정 여부는 마지막에 바꾼다.
-            // 데이터를 지우기 전에 세대를 올려야 지워진 데이터를 가리키는 캐시가 쓰이지 않는다.
+            // The confirmed flag changes last so an interruption leaves the pre-confirmation state.
+            // The generation must be bumped before deleting data so caches pointing at deleted data are not used.
             policy.objects_generation += 1;
             policy.save(self.storage_root())?;
-            // 번호는 같지만 내용이 바뀌므로 `latest` 를 전체 검사하게 한다.
+            // The number stays the same but the content changes, so `latest` gets a full check.
             self.reset_mirror_state()?;
             self.snapshots.save(&cleanup.snapshot)?;
             self.clean_up(&cleanup, &mut outcome);
@@ -243,7 +243,7 @@ impl Repo {
         Ok(outcome)
     }
 
-    /// 스냅샷은 이미 저장됐으므로, 지우지 못한 데이터가 있어도 계속하고 안내만 남긴다.
+    /// The snapshot is already saved, so data that cannot be deleted only leaves a notice.
     fn clean_up(&self, cleanup: &Cleanup, outcome: &mut BaselineOutcome) {
         let mut amount = Amount {
             total_files: cleanup.objects.len() as u64,
@@ -290,21 +290,21 @@ impl Repo {
         self.storage_root().join("latest").join(rel)
     }
 
-    /// 확정한 뒤 제외 목록만 바꾼다. 이미 저장된 스냅샷과 백업 데이터는 지우지 않는다.
+    /// Changes only the exclude list after confirmation. Saved snapshots and backup data are kept.
     pub fn set_excluded(&self, excluded: &[String]) -> Result<()> {
         self.exclusive(|| {
             let mut policy = self.policy()?;
             if policy.awaiting_baseline {
                 bail!("{}", crate::tr!("최초 확정 전에는 정리 화면에서 제외할 항목을 선택하세요.", "Before the baseline, choose items to exclude on the cleanup screen."));
             }
-            // 멈춘 롤백을 이어서 하거나 되돌릴 때 제외 목록이 달라지면 복원 범위가 바뀐다.
+            // A different exclude list would change the restore scope when resuming or reverting a stalled rollback.
             self.ensure_no_pending_restore()?;
             policy.excluded = normalize_excluded(excluded)?;
             policy.save(self.storage_root())
         })
     }
 
-    /// 새로 등록한 프로젝트를 확정 전 상태로 시작한다.
+    /// Starts a newly registered project in the unconfirmed state.
     pub fn begin_baseline(&self) -> Result<()> {
         self.exclusive(|| {
             let mut policy = self.policy()?;
@@ -319,7 +319,7 @@ fn file_size(path: &Path) -> Option<u64> {
     md.is_file().then(|| md.len())
 }
 
-/// `path` 에서 빌드 산출물 폴더까지의 경로. 예: `app/.next/cache/a` → `app/.next`.
+/// Path from `path` up to the build output folder. e.g. `app/.next/cache/a` → `app/.next`.
 fn generated_folder(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').collect();
     let end = parts

@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 const COPY_BUFFER_SIZE: usize = 1024 * 1024;
 
-/// 같은 내용의 파일을 여러 스레드가 동시에 저장해도 임시 파일이 겹치지 않게 하는 번호.
+/// Counter that keeps temp files distinct when several threads store files with the same content at once.
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub struct ObjectStore {
     root: PathBuf,
 }
 
-/// 파일을 저장하지 못한 원인. 원본을 읽지 못한 것과 보관소에 쓰지 못한 것을 구분한다.
+/// Why a file could not be stored. Distinguishes failing to read the original from failing to write the storage.
 #[derive(Debug)]
 pub(crate) enum SaveFileError {
     Read(anyhow::Error),
@@ -34,7 +34,7 @@ impl SaveFileError {
     }
 }
 
-/// 파일을 메모리에 모두 올리지 않고 해시와 크기를 계산한다.
+/// Computes hash and size without loading the whole file into memory.
 fn hash_reader(path: &Path) -> Result<(String, u64)> {
     let mut file = fs::File::open(path).with_context(|| format!("open {path:?}"))?;
     let mut hasher = Sha256::new();
@@ -67,7 +67,7 @@ impl ObjectStore {
         self.root.join(&hash[..2]).join(&hash[2..])
     }
 
-    /// 해시는 스냅샷 파일에서 읽은 값이므로 경로로 쓰기 전에 형식을 확인한다.
+    /// The hash comes from a snapshot file, so its format is checked before using it as a path.
     fn checked_path(&self, hash: &str) -> Result<PathBuf> {
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             bail!("{}", crate::tr!("잘못된 백업 데이터 해시: {hash:?}", "Invalid backup data hash: {hash:?}"));
@@ -84,14 +84,14 @@ impl ObjectStore {
         md.is_file().then(|| md.len())
     }
 
-    /// 어떤 스냅샷도 쓰지 않는 데이터에만 호출해야 한다.
+    /// Call only for data that no snapshot uses.
     pub(crate) fn remove(&self, hash: &str) -> Result<()> {
         let path = self.checked_path(hash)?;
         fs::remove_file(&path).with_context(|| format!("remove {path:?}"))
     }
 
-    /// `used` 에 없는 데이터와 쓰다가 중단된 임시 파일을 크기와 함께 반환한다. 이 저장소가 만든
-    /// 이름이 아닌 파일은 넣지 않는다. 쓰는 중인 파일이 없도록 저장소 잠금 안에서 호출해야 한다.
+    /// Returns data not in `used` and temp files left by interrupted writes, with their sizes. Files not named by
+    /// this storage are excluded. Call under the storage lock so that no file is being written.
     pub(crate) fn unused(&self, used: &HashSet<String>) -> Result<Vec<(PathBuf, u64)>> {
         let is_hex = |name: &str, len| {
             name.len() == len && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -106,7 +106,7 @@ impl ObjectStore {
             for entry in fs::read_dir(dir.path())? {
                 let entry = entry?;
                 let name = entry.file_name().to_string_lossy().into_owned();
-                // 임시 파일은 `{해시}.tmp` 또는 `{해시}.{번호}.tmp` 이다.
+                // Temp files are named `{hash}.tmp` or `{hash}.{n}.tmp`.
                 let is_unused = match name.strip_suffix(".tmp") {
                     Some(rest) => is_hex(rest.split_once('.').map_or(rest, |(hash, _)| hash), 62),
                     None => is_hex(&name, 62) && !used.contains(&format!("{prefix}{name}")),
@@ -119,8 +119,8 @@ impl ObjectStore {
         Ok(unused)
     }
 
-    /// 크기가 다른 기존 데이터는 손상된 것으로 보고 다시 쓴다.
-    /// 저장할 때마다 내용까지 읽으면 느려지므로 해시는 복원 전에 검사한다.
+    /// Existing data of a different size is treated as damaged and rewritten.
+    /// Reading the content on every save is slow, so hashes are verified before restore.
     pub fn save(&self, bytes: &[u8]) -> Result<String> {
         let hash = Self::hash_of(bytes);
         let same_size = fs::metadata(self.path_for(&hash))
@@ -131,7 +131,7 @@ impl ObjectStore {
         Ok(hash)
     }
 
-    /// 기존 데이터의 해시까지 검사하고, 없거나 손상됐으면 다시 쓴다.
+    /// Also verifies the hash of existing data and rewrites it if missing or damaged.
     pub fn save_verified(&self, bytes: &[u8]) -> Result<String> {
         let hash = Self::hash_of(bytes);
         if self.verify(&hash).is_err() {
@@ -141,10 +141,10 @@ impl ObjectStore {
         Ok(hash)
     }
 
-    /// 파일을 저장하고 해시를 반환한다. `size` 는 스캔할 때 확인한 크기다.
-    /// `crate::parallel::STREAM_THRESHOLD` 보다 큰 파일은 메모리에 모두 올리지 않는다. 먼저 해시만
-    /// 계산해 같은 데이터가 있으면 쓰지 않고, 없으면 읽으면서 임시 파일에 쓴 뒤 바꿔치기한다.
-    /// 저장한 데이터와 이름은 `save` 와 같다.
+    /// Stores a file and returns its hash. `size` is the size seen during the scan.
+    /// Files larger than `crate::parallel::STREAM_THRESHOLD` are not loaded into memory. The hash is computed
+    /// first and nothing is written if the data exists; otherwise it is streamed to a temp file and swapped in.
+    /// The stored data and name are the same as with `save`.
     pub(crate) fn save_file(&self, path: &Path, size: u64) -> Result<String, SaveFileError> {
         if size <= crate::parallel::STREAM_THRESHOLD {
             let bytes = fs::read(path)
@@ -161,8 +161,8 @@ impl ObjectStore {
         self.write_from(path, &hash)
     }
 
-    /// 파일을 나눠 읽으며 저장하고, 저장한 데이터의 해시까지 검사한다. 기존 데이터가 손상됐으면
-    /// 다시 쓴다.
+    /// Stores a file while reading it in chunks and verifies the hash of the stored data. Rewrites existing data
+    /// if it is damaged.
     pub fn save_file_verified(&self, path: &Path) -> Result<String> {
         let hash = Self::hash_file(path)?;
         if self.verify(&hash).is_ok() {
@@ -173,8 +173,8 @@ impl ObjectStore {
         Ok(stored)
     }
 
-    /// `path` 를 읽으면서 임시 파일에 쓰고, 디스크에 기록한 뒤 해시 이름으로 바꿔치기한다.
-    /// `expected` 는 미리 계산한 해시다. 그 사이 파일이 바뀌었으면 실제로 쓴 내용의 해시로 저장한다.
+    /// Streams `path` into a temp file, flushes it to disk and renames it to the hash name.
+    /// `expected` is the precomputed hash. If the file changed in between, it is stored under the hash of what was actually written.
     fn write_from(&self, path: &Path, expected: &str) -> Result<String, SaveFileError> {
         let tmp = self.temp_for(expected).map_err(SaveFileError::Store)?;
         let mut source = fs::File::open(path)
@@ -230,7 +230,7 @@ impl ObjectStore {
         stored
     }
 
-    /// 저장소가 옮겨졌을 때 예전 위치에 다시 만들지 않도록 한 단계만 만든다.
+    /// Creates only one level so that a moved storage is not recreated at its old location.
     fn make_parent(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent()
             && let Err(e) = fs::create_dir(parent)
@@ -241,7 +241,7 @@ impl ObjectStore {
         Ok(())
     }
 
-    /// `hash` 데이터를 쓸 임시 파일 경로. 상위 폴더를 만든다.
+    /// Temp file path for writing `hash` data. Creates the parent folder.
     fn temp_for(&self, hash: &str) -> Result<PathBuf> {
         let path = self.path_for(hash);
         self.make_parent(&path)?;
@@ -274,9 +274,9 @@ impl ObjectStore {
         Ok(bytes)
     }
 
-    /// 데이터를 메모리에 모두 올리지 않고 `dest` 에 새 파일로 복사한다. 기존 파일은 덮어쓰지
-    /// 않으며, 복사하지 못했거나 해시가 다르면 만든 파일을 지운다. `on_copied` 에는 지금까지
-    /// 복사한 크기를 넘긴다.
+    /// Copies data to a new file at `dest` without loading it into memory. Never overwrites an existing
+    /// file; removes the created file if the copy fails or the hash differs. `on_copied` receives the bytes
+    /// copied so far.
     pub(crate) fn copy_to(
         &self,
         hash: &str,
@@ -286,7 +286,7 @@ impl ObjectStore {
         self.copy_to_durable(hash, dest, false, on_copied)
     }
 
-    /// `copy_to` 와 같고, `durable` 이면 해시를 확인한 뒤 디스크에 기록될 때까지 기다린다.
+    /// Same as `copy_to`; if `durable`, waits until the data is on disk after verifying the hash.
     pub(crate) fn copy_to_durable(
         &self,
         hash: &str,
@@ -330,12 +330,12 @@ impl ObjectStore {
         copied
     }
 
-    /// 파일을 메모리에 모두 올리지 않고 해시를 계산한다.
+    /// Computes a hash without loading the whole file into memory.
     pub fn hash_file(path: &Path) -> Result<String> {
         hash_reader(path).map(|(hash, _)| hash)
     }
 
-    /// 데이터를 메모리에 모두 올리지 않고 해시를 검사한다. 정상이면 크기를 반환한다.
+    /// Verifies the hash without loading the data into memory. Returns the size if valid.
     pub fn verify(&self, hash: &str) -> Result<u64> {
         let path = self.checked_path(hash)?;
         let mut file = fs::File::open(&path).with_context(|| format!("open {path:?}"))?;

@@ -1,7 +1,7 @@
 # Copyright 2026 코드집사 (codejipsa)
 # https://github.com/codejipsa/foldersvn
 # SPDX-License-Identifier: Apache-2.0
-# 2026-12-07: release 빌드 결과를 설치 없이 쓰는 zip 으로 묶는다. 결과는 dist\ 에 생긴다.
+# 2026-12-07: Packs the release build into a zip that runs without installation. Output goes to dist\.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content "$root\gui\tauri.conf.json" -Raw | ConvertFrom-Json).version

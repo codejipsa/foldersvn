@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 손상된 회차, 회차 비교, 파일별·전체 롤백, 빈 폴더, 조립 테스트. 임시 폴더만 사용한다.
+//! Tests for damaged snapshots, snapshot comparison, per-file and full rollback, empty folders and assembly. Uses temporary folders only.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +47,7 @@ fn write(root: &Path, rel: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// 파일 내용과 폴더(None)를 모두 읽는다. 저장소는 뺀다.
+/// Reads all file contents and folders (None). The storage folder is skipped.
 fn tree(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     fn visit(root: &Path, dir: &Path, out: &mut BTreeMap<String, Option<Vec<u8>>>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -92,7 +92,7 @@ fn archive(repo: &Repo) -> Archive {
     Archive::open(repo.storage_root()).unwrap()
 }
 
-/// a.txt 를 바꿔 가며 `count` 개의 회차를 만든다.
+/// Creates `count` snapshots, changing a.txt each time.
 fn revisions(root: &Path, count: u64) -> Repo {
     write(root, "same.txt", "same");
     let repo = Repo::init(root).unwrap();
@@ -112,7 +112,7 @@ fn damaged_middle_snapshot_does_not_affect_others() {
 
     assert_eq!(repo.snapshots.list().unwrap(), [1, 2, 3]);
     assert!(matches!(repo.snapshots.try_load(2).unwrap(), Loaded::Damaged(_)));
-    // 직전 회차가 손상됐으면 그보다 오래된 정상 회차와 비교한다.
+    // If the previous snapshot is damaged, compare with an older intact one.
     let compared = repo.compare_snapshots(3, None).unwrap();
     assert_eq!(compared.base_id, Some(1));
     assert_eq!(compared.changes.len(), 1);
@@ -141,7 +141,7 @@ fn damaged_latest_snapshot_does_not_stop_backup_or_restore() {
     Repo::restore_from_central(&central, &id, &dest).unwrap();
     assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "a v2");
 
-    // 손상된 번호를 다시 쓰지 않고, 손상된 파일도 덮어쓰지 않는다.
+    // Damaged numbers are not reused and damaged files are not overwritten.
     let repo = Repo::open(&project).unwrap();
     assert_eq!(repo.create_auto_snapshot("auto").unwrap(), Some(4));
     let snap = repo.snapshots.load(4).unwrap();
@@ -168,7 +168,7 @@ fn all_snapshots_damaged() {
     assert_eq!(repo.create_auto_snapshot("waiting").unwrap(), None);
     damage(&repo, 1);
 
-    // 빈 폴더를 만들고 복원에 성공한 것처럼 끝내면 안 된다.
+    // Must not create an empty folder and finish as if the restore succeeded.
     let id = ProjectLink::load(&project).unwrap().unwrap().project_id;
     let dest = w.0.join("dest");
     assert!(Repo::restore_from_central(&central, &id, &dest).is_err());
@@ -176,7 +176,7 @@ fn all_snapshots_damaged() {
     assert!(repo.resync_latest_mirror().is_err());
     assert!(repo.storage_root().join("latest/a.txt").exists());
 
-    // 확정 전이어도 쓸 수 있는 회차가 없으면 현재 상태를 저장한다.
+    // Even before confirmation, the current state is saved if no snapshot is usable.
     assert_eq!(repo.create_auto_snapshot("again").unwrap(), Some(2));
     assert_eq!(repo.create_auto_snapshot("waiting").unwrap(), None);
 }
@@ -190,14 +190,14 @@ fn bak_only_snapshot_is_listed_and_restored() {
     assert_eq!(repo.snapshots.latest().unwrap().unwrap().id, 2);
     assert!(manifest(&repo, 2)[0].exists());
 
-    // 다른 회차의 내용이 들어 있으면 손상으로 처리한다.
+    // Content from another snapshot is treated as damage.
     for (from, to) in manifest(&repo, 1).iter().zip(manifest(&repo, 2)) {
         fs::copy(from, to).unwrap();
     }
     assert!(matches!(repo.snapshots.try_load(2).unwrap(), Loaded::Damaged(_)));
 }
 
-/// 잠긴 파일을 손상으로 처리하면 불필요한 회차가 생긴다.
+/// Treating locked files as damaged would create needless snapshots.
 #[cfg(windows)]
 #[test]
 fn locked_manifest_is_an_error_not_damage() {
@@ -217,7 +217,7 @@ fn locked_manifest_is_an_error_not_damage() {
     assert_eq!(repo.snapshots.load(3).unwrap().parent, Some(2));
 }
 
-/// 폴더를 기록하지 않은 기존 스냅샷을 다시 직렬화해도 체크섬이 달라지면 안 된다.
+/// Re-serializing an existing snapshot without folder records must not change its checksum.
 #[test]
 fn new_fields_are_not_written_when_unused() {
     let json = serde_json::to_string(&Snapshot::new(1, None, "old")).unwrap();
@@ -268,7 +268,7 @@ fn comparison_matches_actual_changes() {
         row("old/gone.txt", Deleted, false, Some(5), None),
     ];
     assert_eq!(rows(2, None), expected);
-    // 같은 내용은 한 번만 세고, 이미 있던 내용(keep)은 세지 않는다.
+    // Identical content is counted once, and content already present (keep) is not counted.
     assert_eq!(repo.compare_snapshots(2, None).unwrap().new_bytes, 3 + 4);
 
     assert_eq!(rows(3, None), [row("edit.txt", Modified, false, Some(3), Some(1))]);
@@ -305,7 +305,7 @@ fn file_rollback_changes_only_selected_items() {
     repo.rollback_selected_with_autosave(1, vec!["a.txt".into()]).unwrap();
     assert_eq!(tree(root), expected);
 
-    // 추가된 파일을 지우면 함께 생겼던 폴더도 없어지고, 고르지 않은 폴더는 남는다.
+    // Deleting an added file also removes folders created with it; unselected folders remain.
     for path in ["added", "added/x.txt", "empty2"] {
         expected.remove(path);
     }
@@ -362,12 +362,12 @@ fn folder_only_changes_are_saved_and_can_be_undone() {
     fs::create_dir_all(root.join("new")).unwrap();
     assert_eq!(repo.pending_change_count().unwrap(), 1);
 
-    // 저장되지 않은 빈 폴더도 자동 보존한 뒤 지우므로 되돌릴 수 있다.
+    // Unsaved empty folders are also auto-preserved before deletion, so they can be rolled back.
     assert_eq!(repo.rollback_with_autosave(1).unwrap().autosave_id, Some(2));
     assert!(!root.join("new").exists());
     repo.undo_restore().unwrap().unwrap();
     assert!(root.join("new").is_dir());
-    // 되돌리기 직전 상태가 #3 으로 저장됐으므로, 되돌린 상태는 새 회차가 된다.
+    // The state before the rollback is saved as #3, so the rolled-back state becomes a new snapshot.
     assert_eq!(repo.create_auto_snapshot("undone").unwrap(), Some(4));
     assert_eq!(repo.create_auto_snapshot("same").unwrap(), None);
 }
@@ -394,7 +394,7 @@ fn rollback_keeps_folders_it_must_not_touch() {
     assert_eq!(tree(root), expected);
 }
 
-/// 폴더를 기록하지 않은 회차로 되돌릴 때는 빈 폴더를 지우지 않는다.
+/// Rolling back to a snapshot without folder records does not delete empty folders.
 #[test]
 fn old_snapshot_without_folders_keeps_empty_folders() {
     let w = Workdir::new("old");
@@ -421,7 +421,7 @@ fn old_snapshot_without_folders_keeps_empty_folders() {
     assert!(!archive(&repo).plan_assembly(1).unwrap().has_folders);
 }
 
-/// 최초 확정에서 파일을 빼서 비게 된 폴더가 추가된 폴더로 표시되면 안 된다.
+/// A folder emptied by excluding files at initial confirmation must not show as added.
 #[test]
 fn baseline_keeps_folders_emptied_by_exclusion() {
     let w = Workdir::new("baseline");
@@ -462,7 +462,7 @@ fn preview_shows_damaged_files_and_others_can_be_restored() {
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "a v1");
 }
 
-/// 파일과 폴더를 계속 바꾸며 100회차를 만들고, 1·50·100차가 그때의 폴더와 같은지 확인한다.
+/// Makes 100 snapshots while changing files and folders, and checks that #1, #50 and #100 match the folder at that time.
 #[test]
 fn assembles_exact_state_of_1st_50th_and_100th_snapshots() {
     let w = Workdir::new("hundred");
@@ -479,7 +479,7 @@ fn assembles_exact_state_of_1st_50th_and_100th_snapshots() {
         match n % 5 {
             _ if n == 1 => {}
             0 => {
-                // 이름을 바꿔 다른 폴더로 옮긴다.
+                // Rename to move into another folder.
                 let from = project.join(file(n / 5));
                 if from.exists() {
                     fs::create_dir_all(project.join("moved")).unwrap();
@@ -515,7 +515,7 @@ fn assembles_exact_state_of_1st_50th_and_100th_snapshots() {
         assert_eq!(tree(&dest), states[&n], "#{n}");
         assert!(!ProjectLink::path_in(&dest).exists());
     }
-    // 중간 회차의 목록이 모두 없어도 100차를 조립할 수 있다.
+    // Snapshot #100 can be assembled even if all intermediate snapshot lists are missing.
     assert_eq!(tree(repo.storage_root()), stored);
     for n in 1..100 {
         damage(&repo, n);
@@ -546,13 +546,13 @@ fn assembly_skips_damaged_files_only_with_consent() {
     assert!(store.assemble(&plan, &dest, false, &[]).is_err());
     assert!(!dest.exists());
 
-    // 검사한 뒤에 손상된 파일은 잘못된 내용으로 남기지 않고 실패로 알린다.
+    // A file damaged after verification is reported as a failure, not left with wrong content.
     fs::write(blob(&repo, 1, "c.txt"), "Z.txt").unwrap();
     let outcome = store.assemble(&plan, &dest, true, &[]).unwrap();
     assert_eq!(outcome.skipped, plan.damaged);
     assert_eq!((outcome.written, outcome.failed.len()), (1, 1));
     assert!(outcome.failed[0].starts_with("c.txt"), "{:?}", outcome.failed);
-    // 빠진 파일이 있으면 같은 폴더에서 이어서 할 수 있도록 진행 기록을 남긴다.
+    // With missing files, a progress record is kept so the same folder can be resumed.
     let mut made = tree(&dest);
     assert!(made.remove(foldersvn::assemble::ASSEMBLY_MARKER).is_some());
     assert_eq!(made, BTreeMap::from([("a.txt".into(), Some(b"a.txt".to_vec()))]));

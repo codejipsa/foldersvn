@@ -1,36 +1,36 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 오래 걸리는 작업의 진행 상황 보고.
+//! Progress reporting for long-running operations.
 //!
-//! 보고 함수는 스레드별로 등록한다. 등록하지 않은 스레드(자동 감시, CLI)에서는 아무 일도
-//! 하지 않으므로 여러 단계의 함수에 콜백을 일일이 넘길 필요가 없다.
+//! The reporter is registered per thread. Threads without one (auto watch, CLI) do nothing,
+//! so callbacks need not be passed through every layer of functions.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-    /// 파일 수와 용량을 세는 중. 전체 값은 아직 0이다.
+    /// Counting files and size. Totals are still 0.
     Count,
-    /// 저장된 회차 목록을 읽는 중. 파일 수 대신 회차 수를 센다.
+    /// Reading the list of saved snapshots. Counts snapshots instead of files.
     Check,
-    /// 파일을 확인하고, 스냅샷이면 새 내용을 저장한다.
+    /// Checks files and, when taking a snapshot, stores new content.
     Scan,
-    /// 탐색기로 볼 수 있는 `latest/` 복사본을 갱신한다.
+    /// Updates the `latest/` copy viewable in Explorer.
     Mirror,
-    /// 원본을 바꾸기 전에 백업 데이터를 검사한다.
+    /// Verifies backup data before modifying the original.
     Verify,
     Restore,
-    /// 선택한 스냅샷의 파일을 빈 폴더에 조립한다.
+    /// Assembles the selected snapshot's files into an empty folder.
     Assemble,
-    /// 쓰지 않는 백업 데이터를 지운다.
+    /// Deletes unused backup data.
     Clean,
-    /// 보관소 데이터 이동.
+    /// Moving storage folder data.
     Move,
-    /// 보관소를 다른 폴더에 복사한다.
+    /// Copies the storage folder to another folder.
     Backup,
-    /// 2026-12-03: 원본소스를 다른 볼륨으로 옮긴 뒤 옛 폴더를 지운다.
+    /// 2026-12-03: Moves the original source to another volume, then deletes the old folder.
     Tidy,
 }
 
@@ -39,7 +39,7 @@ pub struct Amount {
     pub files: u64,
     pub total_files: u64,
     pub bytes: u64,
-    /// 전체 용량을 미리 알 수 없는 단계에서는 0이다.
+    /// 0 in stages where the total size is not known in advance.
     pub total_bytes: u64,
 }
 
@@ -47,7 +47,7 @@ pub struct Amount {
 pub struct Progress {
     pub phase: Phase,
     pub amount: Amount,
-    /// 방금 처리했거나 처리 중인 파일. 단계의 시작과 끝에서는 비어 있다.
+    /// File just processed or in progress. Empty at the start and end of a stage.
     pub file: String,
 }
 
@@ -57,7 +57,7 @@ thread_local! {
     static REPORTER: RefCell<Option<Reporter>> = const { RefCell::new(None) };
 }
 
-/// `work` 가 실행되는 동안 현재 스레드의 진행 상황을 `reporter` 로 보낸다.
+/// Sends the current thread's progress to `reporter` while `work` runs.
 pub fn with_reporter<T>(reporter: impl Fn(Progress) + 'static, work: impl FnOnce() -> T) -> T {
     struct Restore(Option<Reporter>);
     impl Drop for Restore {

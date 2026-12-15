@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! Windows 로그인 시 자동 실행 (현재 사용자 전용, 관리자 권한 불필요).
+//! Start at Windows sign-in (current user only, no administrator rights needed).
 //!
-//! 상태를 별도 설정 파일에 저장하지 않고 레지스트리에서 직접 읽는다. 작업 관리자의
-//! "시작 프로그램"에서 바꾼 상태도 그대로 반영하기 위해서다.
+//! The state is read directly from the registry rather than a separate settings file, so
+//! changes made under "Startup apps" in Task Manager are reflected as they are.
 
 use anyhow::{Context, Result, anyhow};
 use std::io::{self, ErrorKind};
@@ -12,7 +12,7 @@ use std::path::Path;
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
-/// 자동 실행으로 시작됐음을 나타내는 인자. 창을 띄우지 않고 트레이에서 시작한다.
+/// Argument marking an autostart launch. Starts in the tray without showing the window.
 pub const HIDDEN_ARG: &str = "--hidden";
 
 const VALUE_NAME: &str = "FolderSVN";
@@ -20,7 +20,7 @@ const CURRENT_VERSION: &str = r"Software\Microsoft\Windows\CurrentVersion";
 
 pub struct Autostart {
     run_key: String,
-    /// 작업 관리자가 시작 프로그램의 사용 여부를 기록하는 키.
+    /// Key where Task Manager records whether each startup program is enabled.
     approved_key: String,
 }
 
@@ -31,7 +31,7 @@ impl Default for Autostart {
 }
 
 impl Autostart {
-    /// `base` 는 HKCU 아래의 경로. 테스트에서 실제 자동 실행 설정을 건드리지 않기 위해 분리했다.
+    /// `base` is a path under HKCU. Kept separate so tests do not touch the real autostart setting.
     #[doc(hidden)]
     pub fn with_base(base: &str) -> Self {
         Self {
@@ -40,7 +40,7 @@ impl Autostart {
         }
     }
 
-    /// `exe` 가 자동 실행되도록 등록되어 있고 작업 관리자에서 꺼지지 않았으면 true.
+    /// True if `exe` is registered to start automatically and is not disabled in Task Manager.
     pub fn is_enabled(&self, exe: &Path) -> Result<bool> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let registered = optional(
@@ -58,7 +58,7 @@ impl Autostart {
                 .and_then(|key| key.get_raw_value(VALUE_NAME)),
         )
         .context(crate::lang::pick("시작 프로그램 상태를 읽지 못했습니다", "Could not read the startup app status"))?;
-        // 첫 바이트가 홀수이면 작업 관리자에서 사용 안 함으로 바꾼 상태다.
+        // An odd first byte means the entry was disabled in Task Manager.
         let disabled = approved.is_some_and(|v| v.bytes.first().is_some_and(|b| b & 1 == 1));
         Ok(!disabled)
     }
@@ -73,12 +73,12 @@ impl Autostart {
         } else {
             delete_value(&self.run_key).context(crate::lang::pick("자동 실행을 해제하지 못했습니다", "Could not turn off auto-start"))?;
         }
-        // 작업 관리자에 남은 "사용 안 함" 기록이 새 설정을 막지 않게 한다.
+        // Keeps a leftover "disabled" record in Task Manager from blocking the new setting.
         delete_value(&self.approved_key).context(crate::lang::pick("시작 프로그램 상태를 정리하지 못했습니다", "Could not clean up the startup app status"))
     }
 }
 
-/// 경로에 공백이 있어도 하나의 인자로 처리되도록 따옴표로 감싼다.
+/// Quotes the path so it is treated as a single argument even if it contains spaces.
 fn command(exe: &Path) -> Result<String> {
     let exe = exe
         .to_str()

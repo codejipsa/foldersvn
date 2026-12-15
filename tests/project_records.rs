@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-04: 유지보수 기간과 인수인계 기록 저장 테스트. 임시 폴더만 사용한다.
+//! 2026-12-04: Tests for saving maintenance periods and handover records. Uses only temporary folders.
 
 use std::fs;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ fn records_survive_reopen_and_dates_keep_them() {
         note: String::new(),
     };
     repo.update_records(Some(maintenance.clone()), vec![handover.clone()]).unwrap();
-    // 2026-12-04: 개발 기간만 바꿔도 유지보수·인수인계 기록은 남는다.
+    // 2026-12-04: Changing only the development period keeps the maintenance and handover records.
     repo.update_dates(Some("2026-01-01".into()), Some("2026-06-30".into())).unwrap();
 
     let reopened = Repo::open(&project).unwrap();

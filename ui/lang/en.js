@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-// 2026-12-08: 영어 사전. 키는 화면의 한국어 문구, 값은 영어. 자리표시자 {name} 은 그대로 둔다.
+// 2026-12-08: English dictionary. Keys are the Korean UI strings, values are English. Placeholders such as {name} are kept as is.
 window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "언어": "Language",
   "화면 언어": "Display language",

@@ -32,7 +32,7 @@ fn push_lines(
     before: &mut usize,
     after: &mut usize,
 ) {
-    // text 는 한 줄(개행 포함 가능) — 그대로 밀어넣되 라인 번호만 적절히 부여
+    // text is one line (may include a newline); push it as is and assign line numbers only
     let (lb, la) = match kind {
         HunkKind::Context => {
             let b = Some(*before);
@@ -101,7 +101,7 @@ pub fn file_diff(
         }
         (Some(before), Some(after)) => {
             if before == after {
-                // 동일 blob → 변경 없음
+                // Same blob: no change
                 return Ok(vec![]);
             }
             let before_text = load_text(objects, before)?;
@@ -124,12 +124,12 @@ pub fn file_diff(
     }
 }
 
-/// 파일 경로 → Prism.js / syntect 호환 언어 토큰.
-/// 알 수 없는 확장자는 "plaintext" 반환.
+/// File path -> Prism.js / syntect compatible language token.
+/// Unknown extensions return "plaintext".
 pub fn detect_language(file_path: &str) -> &'static str {
     let path = Path::new(file_path);
 
-    // 파일명 특수 케이스 (확장자 없는 것)
+    // Special-case file names (no extension)
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         let lower = name.to_ascii_lowercase();
         match lower.as_str() {

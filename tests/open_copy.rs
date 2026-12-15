@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-10: 회차의 파일을 원래 이름의 읽기 전용 사본으로 꺼내고, 원본은 바꾸지 않는다.
+//! 2026-12-10: Extracts a snapshot file as a read-only copy under its original name, leaving the original unchanged.
 
 use std::fs;
 
@@ -28,7 +28,7 @@ fn extract_snapshot_file_makes_read_only_copy() {
     assert!(fs::metadata(&copy).unwrap().permissions().readonly());
     assert_eq!(fs::read(dir.join("docs").join("보고서.xlsx")).unwrap(), b"v2", "원본은 그대로");
 
-    // 같은 파일을 다시 열어도 다른 폴더에 꺼낸다.
+    // Opening the same file again extracts it to a different folder.
     let again = repo.extract_snapshot_file(first, "docs/보고서.xlsx", &out).unwrap();
     assert_ne!(copy, again);
     assert!(repo.extract_snapshot_file(first, "docs/없음.xlsx", &out).is_err());

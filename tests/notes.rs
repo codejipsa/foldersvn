@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 메모, 회차 메모, 중요 표시 테스트. 임시 폴더만 사용한다.
+//! Tests for notes, snapshot notes and important marks. Uses temp folders only.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ fn shared_notes_travel_with_the_folder() {
     repo.set_note("README.md", false, true, "맨 위 파일").unwrap();
     repo.set_note("docs", true, false, "내부 사정").unwrap();
 
-    // 메모가 달린 항목이 있는 폴더에만 메모 파일이 생긴다.
+    // Note files are created only in folders that contain annotated entries.
     assert!(root.join(NOTES_FILE).exists());
     assert!(root.join("docs").join(NOTES_FILE).exists());
     assert!(root.join("docs/old").join(NOTES_FILE).exists());
@@ -97,14 +97,14 @@ fn shared_notes_travel_with_the_folder() {
         ]
     );
 
-    // 폴더 전체를 넘겨받은 사람: 공유 메모만 보인다.
+    // Receiver of the whole folder: only shared notes are visible.
     let copy = w.0.join("received");
     copy_dir(&root, &copy);
     let other = Repo::init(&copy).unwrap();
     let shared: Vec<_> = summary(&repo).into_iter().filter(|n| n.2).collect();
     assert_eq!(summary(&other), shared);
 
-    // docs 폴더만 떼어서 넘겨받아도 그 안의 메모는 따라간다.
+    // Notes inside the docs folder travel with it even when only that folder is handed over.
     let part = w.0.join("only-docs");
     copy_dir(&root.join("docs"), &part);
     let other = Repo::init(&part).unwrap();
@@ -165,12 +165,12 @@ fn unsafe_or_invalid_notes_are_refused() {
     assert!(repo.set_note("README.md", false, true, &long).is_err());
     assert!(repo.set_note("README.md", false, true, &"가".repeat(MAX_NOTE_CHARS)).is_ok());
 
-    // 지금 폴더에 없는 항목은 개인 메모만 달 수 있다.
+    // Entries not in the folder now can only have private notes.
     assert!(repo.set_note("gone/file.txt", false, true, "x").is_err());
     assert!(!root.join("gone").exists());
     repo.set_note("gone/file.txt", false, false, "지워진 파일 메모").unwrap();
 
-    // 손상된 메모 파일이 있어도 나머지 메모는 보인다.
+    // Other notes stay visible even if one note file is damaged.
     fs::write(root.join("docs").join(NOTES_FILE), "{broken").unwrap();
     let notes = summary(&repo);
     assert!(notes.iter().any(|n| n.0 == "README.md") && notes.iter().any(|n| n.0 == "gone/file.txt"));
@@ -191,14 +191,14 @@ fn marks_and_snapshot_notes_are_private() {
     assert!(repo.set_snapshot_note(9, "없는 회차").is_err());
     repo.set_snapshot_note(1, "배포 버전").unwrap();
     assert_eq!(repo.snapshot_notes().unwrap()[&1].text, "배포 버전");
-    // 회차 메모와 중요 표시는 회차 파일과 프로젝트 폴더를 바꾸지 않는다.
+    // Snapshot notes and important marks change neither snapshot files nor the project folder.
     assert_eq!(repo.create_auto_snapshot("same").unwrap(), None);
     assert!(!root.join(NOTES_FILE).exists());
     repo.set_snapshot_note(1, "").unwrap();
     assert!(repo.snapshot_notes().unwrap().is_empty());
 }
 
-/// 제외했거나 백업하지 않는 폴더에는 공유 메모를 쓰지 않고, 그런 곳의 메모 파일은 목록에 넣지 않는다.
+/// Shared notes are not written in excluded or non-backed-up folders, and note files there are not listed.
 #[test]
 fn shared_notes_skip_excluded_and_ignored_folders() {
     let w = Workdir::new("excluded");
@@ -217,12 +217,12 @@ fn shared_notes_skip_excluded_and_ignored_folders() {
     assert!(!root.join("node_modules").join(NOTES_FILE).exists());
     assert!(!root.join("node_modules/pkg").join(NOTES_FILE).exists());
 
-    // 개인 메모는 그대로 쓸 수 있다.
+    // Private notes still work.
     repo.set_note("node_modules", true, false, "개인").unwrap();
     assert!(summary(&repo).contains(&("node_modules".into(), true, false, "개인".into())));
 }
 
-/// 공유 메모 임시 파일은 스냅샷에서 빠지는 이름을 쓰고, 개인 메모 파일이 깨지면 `.bak` 을 읽는다.
+/// Shared note temp files use a name skipped by snapshots; a broken private note file falls back to `.bak`.
 #[test]
 fn note_files_are_written_safely() {
     let w = Workdir::new("durable");
@@ -246,14 +246,14 @@ fn note_files_are_written_safely() {
     let notes = summary(&repo);
     assert!(notes.contains(&("README.md".into(), false, false, "첫째".into())), "{notes:?}");
 
-    // 깨진 파일 대신 `.bak` 에서 이어서 쓰고, 깨진 파일로 `.bak` 을 덮지 않는다.
+    // Continue from `.bak` instead of the broken file, and never overwrite `.bak` with the broken file.
     repo.set_note("docs/old", true, false, "셋째").unwrap();
     let notes = summary(&repo);
     assert!(notes.contains(&("docs/old".into(), true, false, "셋째".into())), "{notes:?}");
     assert!(notes.contains(&("README.md".into(), false, false, "첫째".into())));
 }
 
-/// 새 기준점으로 삼으며 이전 회차를 지우면 그 회차의 메모도 지우고, 지우기 전에 JSON 으로 받을 수 있다.
+/// Rebasing onto a new baseline deletes earlier snapshots and their notes; the notes can be exported as JSON first.
 #[test]
 fn rebase_exports_and_forgets_snapshot_notes() {
     let w = Workdir::new("rebase");
@@ -291,16 +291,16 @@ fn day_notes_are_private_and_validated() {
     let notes = repo.day_notes().unwrap();
     assert_eq!(notes.keys().cloned().collect::<Vec<_>>(), vec!["2026-12-03", "2027-01-28"]);
     assert_eq!(notes["2026-12-03"].text, "결재 화면 수정");
-    // 2026-12-03: 개인 메모이므로 프로젝트 폴더에는 메모 파일이 생기지 않는다.
+    // 2026-12-03: Private notes, so no note file is created in the project folder.
     assert!(!root.join(NOTES_FILE).exists());
 
-    // 2026-12-03: 다시 열어도 남아 있고, 회차 메모·파일 메모와 함께 저장돼도 서로 지우지 않는다.
+    // 2026-12-03: Survive reopening, and saving alongside snapshot and file notes does not erase either.
     repo.set_note("README.md", false, false, "개인").unwrap();
     let reopened = Repo::open(&root).unwrap();
     assert_eq!(reopened.day_notes().unwrap().len(), 2);
     assert_eq!(summary(&reopened).len(), 1);
 
-    // 2026-12-03: 빈 글은 지운다. 없는 날짜를 지워도 오류가 아니다.
+    // 2026-12-03: Empty text deletes the note. Deleting a missing date is not an error.
     reopened.set_day_note("2026-12-03", "   ").unwrap();
     reopened.set_day_note("2026-12-04", "").unwrap();
     assert_eq!(reopened.day_notes().unwrap().len(), 1);

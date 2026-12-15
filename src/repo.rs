@@ -25,14 +25,14 @@ use crate::snapshot::{ObjectStore, SaveFileError};
 
 pub const FOLDERSVN_DIR: &str = ".foldersvn";
 
-/// 도구가 다시 만들 수 있는 산출물. 개발 서버가 계속 바꾸므로 프로젝트 설정과 관계없이
-/// 스냅샷과 복원 대상에서 제외한다.
+/// Outputs that tools can regenerate. Dev servers keep rewriting them, so they are excluded from
+/// snapshots and restore regardless of project settings.
 const GENERATED_DIRS: [&str; 5] = [".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache"];
 
-/// 2026-12-10: 오피스 프로그램이 문서를 여는 동안 두는 잠금 파일과 저장할 때 잠깐 쓰는 임시 파일.
-/// `~$문서.xlsx`(엑셀·워드·파워포인트 잠금), `~WRL0001.tmp`(워드), `ppt1A2B.tmp`(파워포인트),
-/// `.~lock.문서#`(리브레오피스). 엑셀이 저장할 때 쓰는 확장자 없는 8글자 이름은 일반 파일과
-/// 구분할 수 없어 넣지 않는다.
+/// 2026-12-10: Lock files Office keeps while a document is open, and temp files it uses briefly on save.
+/// `~$report.xlsx` (Excel/Word/PowerPoint lock), `~WRL0001.tmp` (Word), `ppt1A2B.tmp` (PowerPoint),
+/// `.~lock.report#` (LibreOffice). The 8-character extensionless names Excel uses on save cannot be told apart
+/// from regular files, so they are not included.
 pub fn is_office_temp(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with("~$")
@@ -41,44 +41,44 @@ pub fn is_office_temp(name: &str) -> bool {
         || (name.starts_with(".~lock.") && name.ends_with('#'))
 }
 
-/// `latest/` 에 마지막으로 반영한 스냅샷을 기록하는 파일. `latest/` 와 같은 폴더에 둔다.
+/// File recording the snapshot last applied to `latest/`. Kept in the same folder as `latest/`.
 const MIRROR_STATE_FILE: &str = "latest_state.json";
 
-/// 복원하는 파일을 다 쓴 뒤 바꿔치기할 때 쓰는 임시 파일의 끝 이름. 스냅샷과 감시에서 뺀다.
+/// Name suffix of temp files used to swap in restored files once fully written. Skipped by snapshots and the watcher.
 pub const TEMP_SUFFIX: &str = ".foldersvn-tmp";
 
-/// 같은 폴더에 동시에 임시 파일을 만들어도 겹치지 않게 하는 번호.
+/// Counter that keeps temp files distinct when created concurrently in the same folder.
 static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// CLI 와 GUI 가 같은 저장소를 동시에 바꾸지 않게 하는 잠금 파일.
+/// Lock file that keeps the CLI and GUI from modifying the same storage at once.
 const LOCK_FILE: &str = "storage.lock";
 
-/// 오류 메시지에 표시할 최대 파일 수.
+/// Maximum number of files listed in an error message.
 const MAX_LISTED_FILES: usize = 10;
 
 use crate::scan_cache::{self, FileMeta};
 
-/// 저장소별 작업 잠금. `Repo` 는 호출할 때마다 새로 열리므로 프로세스 전체에서 공유한다.
+/// Per-storage operation lock. `Repo` is reopened on every call, so this is shared process-wide.
 static STORAGE_LOCKS: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
-/// 변경 개수 표시에만 쓰는 해시 캐시. blob 저장을 보장하지 않으므로 스냅샷에는 쓰지 않는다.
+/// Hash cache used only for change counts. It does not guarantee blobs are stored, so snapshots do not use it.
 static STATUS_CACHE: Mutex<BTreeMap<PathBuf, BTreeMap<String, FileMeta>>> =
     Mutex::new(BTreeMap::new());
 
-/// 프로젝트별 변경 개수 세기 잠금. 같은 프로젝트를 동시에 세면 같은 파일을 여러 번 읽으므로,
-/// 뒤에 온 요청은 앞의 것이 끝나기를 기다렸다가 그 기록으로 빠르게 센다.
+/// Per-project change counting lock. Counting the same project concurrently reads the same files repeatedly,
+/// so a later request waits for the earlier one and then counts quickly from its record.
 static COUNTING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
-/// 프로젝트별 롤백 미리보기 잠금. 미리보기는 모든 파일을 확인하므로 같은 프로젝트는 하나씩 한다.
+/// Per-project rollback preview lock. A preview checks every file, so previews of one project run one at a time.
 static PREVIEWING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
-/// 프로젝트별 파일 기록 세대. `forget_scan_cache` 가 올린다. 같은 프로젝트를 연 다른 `Repo`
-/// (감시 스레드처럼 오래 유지되는 것)는 세대가 바뀐 것을 보고 메모리 기록을 버린다. 기록을
-/// 저장할 때도 이 잠금을 잡고 세대를 다시 확인하므로, 버리기 전에 시작한 스캔이 끝나면서 예전
-/// 기록을 되살리지 못한다.
+/// Per-project file record generation, bumped by `forget_scan_cache`. Another `Repo` on the same project
+/// (a long-lived one such as the watcher thread) sees the changed generation and drops its in-memory record.
+/// Saving a record also takes this lock and rechecks the generation, so a scan started before the drop cannot
+/// bring the old record back when it finishes.
 static CACHE_EPOCHS: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 
-/// latest 복사본을 갱신하지 못했을 때 원인을 남기는 파일. 갱신에 성공하면 지운다.
+/// File recording why the latest copy could not be updated. Deleted when an update succeeds.
 pub const MIRROR_WARNING_FILE: &str = "mirror_warning.txt";
 
 fn cache_epoch(root: &Path) -> u64 {
@@ -90,7 +90,7 @@ fn cache_epoch(root: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// 세대가 `epoch` 그대로일 때만 `work` 를 실행한다. 실행하는 동안 세대는 바뀌지 않는다.
+/// Runs `work` only if the generation is still `epoch`. The generation does not change while it runs.
 fn if_epoch_unchanged<T>(root: &Path, epoch: u64, work: impl FnOnce() -> T) -> Option<T> {
     let epochs = CACHE_EPOCHS.lock().unwrap_or_else(|e| e.into_inner());
     let same = epochs.get(root).copied().unwrap_or(0) == epoch;
@@ -99,7 +99,7 @@ fn if_epoch_unchanged<T>(root: &Path, epoch: u64, work: impl FnOnce() -> T) -> O
     result
 }
 
-/// 스캔과 같은 방식으로 읽은 (수정 시각 ns, 크기).
+/// (modification time ns, size), read the same way as the scan.
 fn file_stamp(md: &fs::Metadata) -> (i64, u64) {
     let mtime_ns = md
         .modified()
@@ -110,7 +110,7 @@ fn file_stamp(md: &fs::Metadata) -> (i64, u64) {
     (mtime_ns, md.len())
 }
 
-/// 현재 상태를 저장한 뒤 바뀐 파일. 복원은 이 파일을 쓰지도 지우지도 않는다.
+/// Files changed after the current state was saved. Restore neither writes nor deletes them.
 #[derive(Debug)]
 struct ChangedAfterScan;
 
@@ -122,7 +122,7 @@ impl std::fmt::Display for ChangedAfterScan {
 
 impl std::error::Error for ChangedAfterScan {}
 
-/// `gates` 에서 `root` 의 잠금을 꺼낸다. 잠금은 호출한 쪽이 잡는다.
+/// Takes the lock for `root` from `gates`. The caller acquires it.
 fn gate_for(gates: &Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>, root: &Path) -> Arc<Mutex<()>> {
     gates
         .lock()
@@ -132,7 +132,7 @@ fn gate_for(gates: &Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>, root: &Path) -> Ar
         .clone()
 }
 
-/// 변경 개수 기록에 새로 확인한 해시를 더한다. 지금 없는 파일의 항목은 조회되지 않으므로 남겨 둔다.
+/// Adds newly checked hashes to the change count record. Entries for files gone now are never looked up, so they are kept.
 fn merge_status(root: &Path, files: &BTreeMap<String, FileMeta>) {
     let mut status = STATUS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let entry = status.entry(root.to_path_buf()).or_default();
@@ -141,8 +141,8 @@ fn merge_status(root: &Path, files: &BTreeMap<String, FileMeta>) {
     }
 }
 
-/// 두 기록을 합친다. 같은 파일이면 수정 시각이 늦은 쪽을, 같으면 `newer` 쪽을 쓴다.
-/// 어느 항목이든 수정 시각과 크기가 지금 파일과 같을 때만 쓰인다.
+/// Merges two records. For the same file, the later modification time wins; on a tie, `newer` wins.
+/// Any entry is used only when its modification time and size match the current file.
 fn merge_records(
     older: BTreeMap<String, FileMeta>,
     newer: BTreeMap<String, FileMeta>,
@@ -163,7 +163,7 @@ thread_local! {
     static HELD_LOCKS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
-/// 백업 데이터를 저장하지 않고 해시만 계산한다. 큰 파일도 메모리에 모두 올리지 않는다.
+/// Computes the hash only, without storing backup data. Large files are not loaded entirely into memory.
 fn hash_only(path: &Path, _size: u64) -> Result<String, SaveFileError> {
     ObjectStore::hash_file(path).map_err(SaveFileError::Read)
 }
@@ -178,16 +178,16 @@ pub struct RollbackPreview {
     pub to_modify: Vec<String>,
     pub to_delete: Vec<String>,
     pub unchanged_count: usize,
-    /// 복원 방지로 보호되어 롤백 대상에서 자동 제외되는 경로들.
-    /// UI 에서 체크박스 비활성 + 잠금 표시에 사용.
+    /// Paths protected by restore protection and therefore excluded from rollback automatically.
+    /// The UI disables their checkboxes and shows a lock icon.
     #[serde(default)]
     pub protected: Vec<String>,
     #[serde(default)]
     pub folders_to_create: Vec<String>,
-    /// 지울 빈 폴더. 파일을 지운 뒤 비게 되는 상위 폴더는 함께 지워지므로 넣지 않는다.
+    /// Empty folders to delete. Parent folders that become empty after deleting files are removed with them, so they are not listed.
     #[serde(default)]
     pub folders_to_delete: Vec<String>,
-    /// `to_create` 와 `to_modify` 중 백업 데이터가 손상됐거나 없어 복원할 수 없는 파일.
+    /// Files in `to_create` and `to_modify` that cannot be restored because their backup data is damaged or missing.
     #[serde(default)]
     pub damaged: Vec<String>,
 }
@@ -195,41 +195,41 @@ pub struct RollbackPreview {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RollbackOutcome {
     pub autosave_id: Option<u64>,
-    /// 실제로 쓴 파일 수. 이미 스냅샷과 같은 파일은 다시 쓰지 않으므로 세지 않는다.
+    /// Number of files actually written. Files already identical to the snapshot are not rewritten or counted.
     pub restored: usize,
-    /// 실제로 지운 파일 수.
+    /// Number of files actually deleted.
     #[serde(default)]
     pub deleted: usize,
-    /// 쓰거나 지우지 못한 파일과 원인. 비어 있지 않으면 일부만 복원된 상태다.
+    /// Files that could not be written or deleted, with causes. If not empty, the restore is partial.
     #[serde(default)]
     pub failed: Vec<String>,
-    /// 파일을 바꾸지 않고 끝난 이유처럼 화면에 함께 알릴 내용.
+    /// Messages shown alongside, such as why no file was changed.
     #[serde(default)]
     pub notice: Option<String>,
 }
 
-/// `latest/` 의 현재 상태. 갱신을 시작할 때 지우고 끝난 뒤 다시 쓰므로, 파일이 없으면
-/// 중간에 중단된 것으로 보고 `latest/` 전체를 검사한다.
+/// Current state of `latest/`. It is deleted when an update starts and written again at the end, so a missing file
+/// means an interrupted update and all of `latest/` is checked.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MirrorState {
     snapshot_id: u64,
-    /// 쓰거나 지우지 못해 다음 갱신 때 다시 처리할 파일.
+    /// Files that could not be written or deleted and are retried on the next update.
     #[serde(default)]
     pending: BTreeSet<String>,
 }
 
-/// 프로젝트 폴더의 파일(경로 → 해시)과 모든 폴더.
+/// Files in the project folder (path -> hash) and all folders.
 #[derive(Default)]
 struct Tree {
     files: BTreeMap<String, String>,
     folders: BTreeSet<String>,
-    /// 파일별로 내용을 읽기 전에 확인한 (수정 시각 ns, 크기). 복원 직전에 바뀌었는지 확인한다.
+    /// Per-file (modification time ns, size) seen before reading the content. Used to detect changes right before restore.
     stamps: BTreeMap<String, (i64, u64)>,
 }
 
 impl Tree {
-    /// 스캔할 때 확인한 `rel` 의 기록. 윈도우에서는 대소문자만 다른 이름이 같은 파일이므로,
-    /// 같은 이름이 없으면 대소문자만 다른 이름의 기록을 쓴다.
+    /// Record of `rel` seen during the scan. On Windows, names differing only in case refer to the same file, so
+    /// without an exact match the record of a case-insensitive match is used.
     fn stamp_of(&self, rel: &str) -> Option<(i64, u64)> {
         if let Some(stamp) = self.stamps.get(rel) {
             return Some(*stamp);
@@ -241,8 +241,8 @@ impl Tree {
             .map(|(_, stamp)| *stamp)
     }
 
-    /// `path` 에 지금 무언가 있으면 스캔할 때와 같은 파일인지 확인한다. 지금 있는지를 반환한다.
-    /// 스캔할 때 없던 것이 생겼거나 수정 시각이나 크기가 달라졌으면 `ChangedAfterScan` 으로 실패한다.
+    /// If something exists at `path` now, checks it is the same file as at scan time. Returns whether it exists.
+    /// Fails with `ChangedAfterScan` if something appeared that was absent at scan time, or its modification time or size changed.
     fn check_unchanged(&self, rel: &str, path: &Path) -> Result<bool> {
         let md = match fs::symlink_metadata(path) {
             Ok(md) => md,
@@ -264,7 +264,7 @@ struct Scan {
 }
 
 impl Scan {
-    /// 읽지 못한 파일이 있으면 실패한다. 빠진 채로 저장하면 삭제된 파일로 기록된다.
+    /// Fails if any file could not be read. Saving without it would record the file as deleted.
     fn into_tree(self) -> Result<Tree> {
         if !self.unreadable.is_empty() {
             bail!("{}", crate::tr!("읽을 수 없는 파일이 있습니다.\n{}", "Some files cannot be read.\n{}", list_files(&self.unreadable)));
@@ -299,15 +299,15 @@ pub struct Config {
     pub end_date: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
-    /// 2026-12-04: 유지보수 기간. 없으면 유지보수를 기록하지 않은 프로젝트다.
+    /// 2026-12-04: Maintenance period. None means the project has no maintenance record.
     #[serde(default)]
     pub maintenance: Option<Maintenance>,
-    /// 2026-12-04: 인수인계 기록. 적은 순서대로 둔다.
+    /// 2026-12-04: Handover records, in the order entered.
     #[serde(default)]
     pub handovers: Vec<Handover>,
 }
 
-/// 2026-12-04: `start` 가 없으면 개발 종료일부터, `end` 가 없으면 오늘까지 이어지는 것으로 본다.
+/// 2026-12-04: A missing `start` means from the end of development; a missing `end` means through today.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct Maintenance {
     #[serde(default)]
@@ -316,8 +316,8 @@ pub struct Maintenance {
     pub end: Option<String>,
 }
 
-/// 2026-12-04: 담당자 `from` 이 `to` 에게 `date` 에 넘긴 기록.
-/// `kind` 는 "give"(내가 넘겨줌) 또는 "take"(내가 넘겨받음). 비어 있으면 넘겨줌으로 본다.
+/// 2026-12-04: Record of owner `from` handing over to `to` on `date`.
+/// `kind` is "give" (handed over) or "take" (taken over). Empty means give.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct Handover {
     #[serde(default)]
@@ -362,25 +362,25 @@ impl Default for Config {
 
 pub struct Repo {
     pub root: PathBuf,
-    /// 스냅샷·오브젝트·config.json 이 실제로 놓이는 디렉터리.
-    /// 레거시: `{root}/.foldersvn/`, 중앙: `{central_root}/projects/{uuid}/`.
+    /// Directory that actually holds snapshots, objects and config.json.
+    /// Legacy: `{root}/.foldersvn/`, central: `{central_root}/projects/{uuid}/`.
     storage_root: PathBuf,
     pub config: Config,
     pub objects: ObjectStore,
     pub snapshots: SnapshotStore,
-    /// (path → (mtime_ns, size, hash)) 메모리 캐시. 변경 없는 파일 재해시 방지.
-    /// 프로세스 수명 동안만 유지 — 재시작 시 첫 스냅샷만 느리고 이후는 빠름.
+    /// In-memory cache (path -> (mtime_ns, size, hash)). Avoids rehashing unchanged files.
+    /// Kept for the process lifetime; after a restart only the first snapshot is slow.
     file_meta_cache: Mutex<BTreeMap<String, (i64, u64, String)>>,
-    /// `file_meta_cache` 를 만들 때의 `BackupPolicy::objects_generation`.
+    /// `BackupPolicy::objects_generation` at the time `file_meta_cache` was built.
     cache_generation: Mutex<u64>,
-    /// 보관소에 저장된 기록을 이미 읽었거나, 읽지 않기로 했는지.
+    /// Whether the record saved in the storage has already been read, or was decided not to be read.
     cache_loaded: std::sync::atomic::AtomicBool,
-    /// `latest/` 에 마지막으로 반영한 스냅샷 번호와 파일 목록. 다른 `Repo` 가 갱신했을 수 있으므로
-    /// 디스크에 기록된 번호와 같을 때만 쓴다.
+    /// Snapshot number and file list last applied to `latest/`. Another `Repo` may have updated it, so it is
+    /// used only when it matches the number recorded on disk.
     mirror_cache: Mutex<Option<(u64, BTreeMap<String, String>)>>,
-    /// `file_meta_cache` 가 따르는 `CACHE_EPOCHS` 의 세대.
+    /// Generation in `CACHE_EPOCHS` that `file_meta_cache` follows.
     cache_epoch: Mutex<u64>,
-    /// 다음 스캔에서 기록과 상관없이 내용을 다시 읽을 파일. 선택 복원 직전 보존에 쓴다.
+    /// Files whose content the next scan rereads regardless of the record. Used to preserve state right before selective restore.
     rehash_paths: Mutex<Option<HashSet<String>>>,
 }
 
@@ -401,8 +401,8 @@ impl Repo {
         Self::open(&root)
     }
 
-    /// 지정된 storage_dir 에 objects/snapshots/config.json 스캐폴드를 만든다.
-    /// project_name 은 root 폴더명을 기본으로 사용.
+    /// Creates the objects/snapshots/config.json scaffold in the given storage_dir.
+    /// project_name defaults to the root folder name.
     fn write_fresh_storage(storage_dir: &Path, project_root: &Path) -> Result<()> {
         fs::create_dir_all(storage_dir.join("objects"))?;
         fs::create_dir_all(storage_dir.join("snapshots"))?;
@@ -419,8 +419,8 @@ impl Repo {
         Ok(())
     }
 
-    /// 2026-12-10: 회차의 파일 하나를 `dir` 아래 새 폴더에 원래 이름으로 꺼내고 읽기 전용으로 둔다.
-    /// 원본 폴더와 보관소는 바꾸지 않는다. 데이터가 손상됐으면 만든 파일을 지우고 실패한다.
+    /// 2026-12-10: Extracts one file of a snapshot into a new folder under `dir` with its original name, read-only.
+    /// The original folder and the storage are not changed. If the data is damaged, removes the created file and fails.
     pub fn extract_snapshot_file(&self, snapshot_id: u64, rel: &str, dir: &Path) -> Result<PathBuf> {
         let snap = self.snapshots.load(snapshot_id)?;
         let hash = snap
@@ -442,16 +442,16 @@ impl Repo {
     pub fn open(project_root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(project_root.as_ref())?;
 
-        // 하위 호환: 과거 .aisvn/ 또는 .aisvn-link 가 남아있으면 새 이름으로 자동 이전
+        // Backward compatibility: a leftover .aisvn/ or .aisvn-link is moved to the new name automatically
         migrate_legacy_names(&root);
 
-        // 2026-12-10: 등록된 폴더에서 연결 파일이 없어졌으면 보관소에서 찾아 다시 만든다.
+        // 2026-12-10: If a registered folder has lost its link file, find it in the storage and recreate it.
         let link_path = ProjectLink::path_in(&root);
         if !link_path.exists() && !root.join(FOLDERSVN_DIR).exists() {
             let _ = crate::central::repair_lost_link(&root);
         }
 
-        // 1) 중앙 모드: `.foldersvn-link` 가 있으면 그쪽을 storage_root 로 사용.
+        // 1) Central mode: if `.foldersvn-link` exists, use its target as storage_root.
         if let Some(link) = ProjectLink::load(&root)? {
             ProjectLink::hide(&root);
             let storage = project_dir(&link.central_root, &link.project_id);
@@ -463,13 +463,13 @@ impl Repo {
             return Self::open_at(root, storage);
         }
 
-        // 2) 레거시 모드: `.foldersvn/` 이 있으면 그걸 사용.
+        // 2) Legacy mode: if `.foldersvn/` exists, use it.
         let foldersvn = root.join(FOLDERSVN_DIR);
         if foldersvn.exists() {
             return Self::open_at(root, foldersvn);
         }
 
-        // 3) 둘 다 없음 → 미초기화.
+        // 3) Neither exists -> not initialized.
         Err(anyhow!("{}", crate::tr!(
             "초기화되지 않은 폴더입니다. 'foldersvn init' 먼저 실행하세요.", "This folder is not initialized. Run 'foldersvn init' first."
         )))
@@ -495,14 +495,14 @@ impl Repo {
         })
     }
 
-    /// 현재 Repo 의 실제 저장 디렉터리. 레거시면 `{root}/.foldersvn`, 중앙이면
+    /// Actual storage directory of this Repo. `{root}/.foldersvn` in legacy mode; in central mode
     /// `{central_root}/projects/{uuid}/`.
     pub fn storage_root(&self) -> &Path {
         &self.storage_root
     }
 
-    /// 저장소가 없으면 기본값을 쓰지 않고 실패한다. 저장소를 쓰는 작업은 모두 이 설정을 읽으므로,
-    /// 옮겨진 저장소를 예전 위치에 새로 만들지 않게 된다.
+    /// Fails instead of using defaults when the storage is missing. Every storage operation reads this setting,
+    /// so a moved storage is never recreated at its old location.
     pub fn policy(&self) -> Result<BackupPolicy> {
         if !storage_exists(&self.storage_root) {
             bail!("{}", crate::tr!("보관소를 찾을 수 없습니다: {:?}", "Cannot find the storage: {:?}", self.storage_root));
@@ -510,13 +510,13 @@ impl Repo {
         BackupPolicy::load(&self.storage_root)
     }
 
-    /// 프로젝트 루트 기준 상대 경로. 항상 '/' 로 구분한다.
+    /// Path relative to the project root. Always separated by '/'.
     pub(crate) fn relative(&self, path: &Path) -> Result<String> {
         let rel = path.strip_prefix(&self.root).context("strip_prefix")?;
         Ok(rel.to_string_lossy().replace('\\', "/"))
     }
 
-    /// 쓰는 도중 멈춰도 config.json 이 비거나 잘리지 않도록 임시 파일에 쓰고 바꿔치기한다.
+    /// Writes to a temp file and swaps it in so config.json is never left empty or truncated by an interrupted write.
     pub fn save_config(&self) -> Result<()> {
         let path = self.storage_root.join("config.json");
         let n = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -536,8 +536,8 @@ impl Repo {
         })
     }
 
-    /// 중간에 멈춘 롤백이 있으면 실패한다. 멈춘 롤백을 이어서 하거나 되돌리기 전에 복원 범위나
-    /// 프로젝트 폴더를 바꾸는 작업이 먼저 확인한다.
+    /// Fails if an interrupted rollback exists. Operations that change restore scope or the project folder check this
+    /// before the interrupted rollback is resumed or reverted.
     pub fn ensure_no_pending_restore(&self) -> Result<()> {
         crate::guard::ensure_no_pending_restore(&self.storage_root)
     }
@@ -548,7 +548,7 @@ impl Repo {
         self.save_config()
     }
 
-    /// 2026-12-04: 유지보수 기간과 인수인계 기록을 함께 바꾼다.
+    /// 2026-12-04: Updates the maintenance period and handover records together.
     pub fn update_records(&mut self, maintenance: Option<Maintenance>, handovers: Vec<Handover>) -> Result<()> {
         self.config.maintenance = maintenance;
         self.config.handovers = handovers;
@@ -567,7 +567,7 @@ impl Repo {
         self.save_config()
     }
 
-    /// 표시용 이름. display_name 이 있으면 그것, 없으면 project_name.
+    /// Display name: display_name if set, otherwise project_name.
     pub fn effective_display_name(&self) -> &str {
         self.config
             .display_name
@@ -575,14 +575,14 @@ impl Repo {
             .unwrap_or(&self.config.project_name)
     }
 
-    /// 같은 저장소의 스냅샷·복원 작업을 한 번에 하나씩 실행한다.
-    /// 복원이 내부에서 스냅샷을 만들 수 있도록 같은 스레드의 중첩 호출은 허용한다.
+    /// Runs snapshot and restore operations on the same storage one at a time.
+    /// Nested calls on the same thread are allowed so that restore can create snapshots internally.
     pub fn exclusive<T>(&self, work: impl FnOnce() -> T) -> T {
         with_storage_lock(&self.storage_root, work)
     }
 
     pub fn is_ignored_name(&self, name: &str) -> bool {
-        // 중앙 저장소 포인터는 항상 무시 (레거시 config 하위호환).
+        // Always ignore the central storage pointer (legacy config compatibility).
         if name == LINK_FILE
             || GENERATED_DIRS.contains(&name)
             || name.ends_with(TEMP_SUFFIX)
@@ -630,14 +630,14 @@ impl Repo {
         Ok(map)
     }
 
-    /// 디스크 순회하며 (mtime, size) 일치 파일은 캐시된 해시 재사용.
-    /// 변경된 파일만 fs::read + SHA256 + blob save → 매 변경마다 비용 폭락.
-    /// 프로세스 수명 동안 캐시 유지. 재시작 시 첫 스캔만 풀비용이고 이후는 빠름.
-    /// 두 번째 값은 이번에 보관소에 저장된 기록을 읽어 썼는지다.
+    /// Walks the disk and reuses cached hashes for files with matching (mtime, size).
+    /// Only changed files go through fs::read + SHA256 + blob save, which keeps per-change cost low.
+    /// The cache lives for the process lifetime; after a restart only the first scan pays full cost.
+    /// The second value tells whether the record saved in the storage was read and used this time.
     fn scan_with_cache(&self) -> Result<(Tree, bool)> {
         let policy = self.policy()?;
         let mut from_disk = false;
-        // 다른 `Repo` 가 기록을 버렸으면 이 `Repo` 의 메모리 기록도 버리고 모든 파일을 다시 읽는다.
+        // If another `Repo` dropped the record, drop this `Repo`'s in-memory record too and reread every file.
         let epoch = cache_epoch(&self.root);
         {
             let mut own = self.cache_epoch.lock().unwrap();
@@ -647,7 +647,7 @@ impl Repo {
                 *own = epoch;
             }
         }
-        // 앱을 다시 켠 뒤 처음 확인할 때는 보관소에 저장해 둔 기록을 쓴다.
+        // The first check after the app starts uses the record saved in the storage.
         if !self.cache_loaded.swap(true, std::sync::atomic::Ordering::SeqCst)
             && let Some(files) = scan_cache::load(&self.storage_root, policy.objects_generation)
         {
@@ -656,7 +656,7 @@ impl Repo {
             from_disk = true;
         }
         {
-            // 백업 데이터가 지워진 뒤에는 캐시의 해시가 없는 데이터를 가리킬 수 있다.
+            // After backup data is deleted, cached hashes may point to missing data.
             let mut generation = self.cache_generation.lock().unwrap();
             if *generation != policy.objects_generation {
                 self.file_meta_cache.lock().unwrap().clear();
@@ -670,15 +670,15 @@ impl Repo {
         let mut scan = self.scan_hashes(&old_cache, &policy.filter(), |path, size| {
             self.objects.save_file(path, size)
         })?;
-        // 스캔하는 동안 기록을 버렸으면 예전 기록에서 온 해시가 섞였을 수 있으므로 남기지 않는다.
+        // If the record was dropped during the scan, hashes from the old record may be mixed in, so do not keep it.
         let cache = std::mem::take(&mut scan.cache);
         let kept = if_epoch_unchanged(&self.root, epoch, || {
-            // 일부 파일을 읽지 못해도 캐시는 남겨, 다시 시도할 때 모든 파일을 읽지 않게 한다.
+            // Keep the cache even if some files could not be read, so a retry does not reread every file.
             if cache != old_cache {
-                // 기록을 저장하지 못해도 다음에 켤 때 다시 읽을 뿐이므로 백업은 계속한다.
+                // Failing to save the record only means rereading on next start, so the backup continues.
                 let _ = scan_cache::save(&self.storage_root, policy.objects_generation, &cache);
             }
-            // 방금 확인한 해시로 변경 개수를 세면 같은 파일을 다시 읽지 않는다.
+            // Counting changes with the hashes just checked avoids rereading the same files.
             merge_status(&self.root, &cache);
             *self.file_meta_cache.lock().unwrap() = cache;
         });
@@ -688,10 +688,10 @@ impl Repo {
         Ok((scan.into_tree()?, from_disk))
     }
 
-    /// 새 회차에 넣을 파일과 직전 회차를 읽는다. 저장소가 다른 사본으로 바뀌면 캐시의 데이터가
-    /// 없을 수 있으므로, 직전 회차에 없던 데이터는 실제로 있는지 확인하고 없으면 다시 저장한다.
-    /// 보관소에 저장된 기록을 처음 쓴 경우에는 기록을 남긴 뒤 백업 데이터가 바뀌었을 수 있으므로
-    /// 모든 데이터를 확인한다.
+    /// Reads the files for the new snapshot and the previous snapshot. If the storage was replaced by another copy,
+    /// cached data may be missing, so data absent from the previous snapshot is checked and stored again if missing.
+    /// When the record saved in the storage is used for the first time, the backup data may have changed since the
+    /// record was written, so all data is checked.
     fn scan_for_snapshot(&self) -> Result<(Tree, Option<Snapshot>)> {
         let latest = self.snapshots.latest()?;
         let known: HashSet<&String> = latest.iter().flat_map(|s| s.files.values()).collect();
@@ -715,7 +715,7 @@ impl Repo {
         Ok((tree, latest))
     }
 
-    /// 제외 대상을 건너뛰며 프로젝트 폴더를 순회한다.
+    /// Walks the project folder, skipping excluded entries.
     pub(crate) fn walk<'a>(
         &'a self,
         excluded: &'a PathFilter,
@@ -731,7 +731,7 @@ impl Repo {
         })
     }
 
-    /// 스캔할 파일 수와 용량을 센다. 세는 동안에도 찾은 파일을 알린다.
+    /// Counts the files and bytes to scan. Reports files found while counting.
     fn measure_with_progress(&self, excluded: &PathFilter) -> Amount {
         let mut found = Amount::default();
         progress::report(Phase::Count, &found, "");
@@ -751,20 +751,20 @@ impl Repo {
         }
     }
 
-    /// 캐시와 수정 시각 또는 크기가 다른 파일만 읽어 `hash_file` 로 처리한다.
-    /// 읽지 못한 파일은 모아서 돌려주고 나머지를 계속 처리한다.
+    /// Reads only files whose modification time or size differs from the cache and passes them to `hash_file`.
+    /// Files that cannot be read are collected and returned; processing continues with the rest.
     fn scan_hashes(
         &self,
         old_cache: &BTreeMap<String, FileMeta>,
         excluded: &PathFilter,
         hash_file: impl Fn(&Path, u64) -> Result<String, SaveFileError> + Sync,
     ) -> Result<Scan> {
-        // 감시 중 자동으로 도는 작업이므로 다른 프로그램의 CPU 와 디스크 사용을 앞세운다.
+        // Runs automatically while watching, so other programs get priority for CPU and disk.
         let _background = parallel::background();
         let mut scan = Scan::default();
         let mut changed = Vec::new();
 
-        // 전체를 두 번 순회하는 비용은 진행률을 표시할 때만 든다.
+        // The cost of walking everything twice is paid only when showing progress.
         let mut amount = Amount::default();
         if progress::is_active() {
             amount = self.measure_with_progress(excluded);
@@ -774,7 +774,7 @@ impl Repo {
         for entry in self.walk(excluded) {
             let entry = match entry {
                 Ok(entry) => entry,
-                // 프로젝트 폴더 자체를 열 수 없으면 더 처리할 파일이 없다.
+                // If the project folder itself cannot be opened, there are no more files to process.
                 Err(e) if e.depth() == 0 => return Err(e.into()),
                 Err(e) => {
                     scan.unreadable.push(e.to_string());
@@ -789,8 +789,8 @@ impl Repo {
             }
             let rel_s = self.relative(entry.path())?;
 
-            // 폴더 목록의 크기·시각은 다른 프로그램이 연 파일에서 늦게 바뀔 수 있으므로 파일에서
-            // 직접 읽는다. 복원 직전 확인도 같은 방법을 쓰므로 바뀌지 않은 파일을 바뀐 것으로 보지 않는다.
+            // Size and time in directory listings can lag for files opened by other programs, so read them from the file
+            // itself. The pre-restore check uses the same method, so unchanged files are not seen as changed.
             let md = match fs::symlink_metadata(entry.path()) {
                 Ok(md) => md,
                 Err(e) => {
@@ -804,7 +804,7 @@ impl Repo {
                 && *c_mt == mtime_ns
                 && *c_sz == size
             {
-                // 캐시 히트 — 파일 안 읽고, 해시 안 돌리고, blob save 도 안 함
+                // Cache hit: no file read, no hashing, no blob save
                 let hash = c_hash.clone();
                 scan.cache.insert(rel_s.clone(), (mtime_ns, size, hash.clone()));
                 scan.tree.stamps.insert(rel_s.clone(), (mtime_ns, size));
@@ -817,7 +817,7 @@ impl Repo {
             changed.push((rel_s, entry.into_path(), mtime_ns, size));
         }
 
-        // 바뀐 파일은 여러 개를 동시에 읽고 저장한다. 결과는 끝나는 순서대로 받는다.
+        // Changed files are read and stored concurrently. Results arrive in completion order.
         let mut failure = None;
         parallel::for_each(
             &changed,
@@ -840,7 +840,7 @@ impl Repo {
                         failure.get_or_insert(e);
                     }
                 }
-                // 세는 동안과 확인하는 동안 파일이 달라질 수 있으므로 전체 값을 넘지 않게 한다.
+                // Files may change between counting and checking, so do not exceed the total.
                 amount.files = (amount.files + 1).min(amount.total_files);
                 amount.bytes = (amount.bytes + size).min(amount.total_bytes);
                 progress::report(Phase::Scan, &amount, rel_s);
@@ -856,15 +856,15 @@ impl Repo {
         Ok(scan)
     }
 
-    /// 모든 파일을 실제로 읽어 해시를 계산한다. 복원 판단에 쓰이므로 캐시를 사용하지 않는다.
+    /// Reads every file and computes its hash. Used for restore decisions, so no cache is used.
     fn current_tree(&self) -> Result<Tree> {
         let excluded = self.policy()?.filter();
         self.scan_hashes(&BTreeMap::new(), &excluded, hash_only)?
             .into_tree()
     }
 
-    /// 미리보기용 현재 상태. 이 프로세스에서 확인한 해시 중 수정 시각과 크기가 같은 파일은 다시
-    /// 읽지 않는다. 확인한 해시는 변경 개수 기록에 더한다.
+    /// Current state for previews. Files whose hash was checked in this process and whose modification time and size
+    /// match are not reread. Checked hashes are added to the change count record.
     fn preview_tree(&self) -> Result<Tree> {
         let epoch = cache_epoch(&self.root);
         let excluded = self.policy()?.filter();
@@ -882,8 +882,8 @@ impl Repo {
         scan.into_tree()
     }
 
-    /// 현재 파일 상태와 최신 스냅샷을 비교해 변경 요약 반환.
-    /// 스냅샷이 없으면 전체를 신규로 간주.
+    /// Compares the current files with the latest snapshot and returns a change summary.
+    /// Without snapshots, everything counts as new.
     pub fn diff_against_latest(&self) -> Result<FileChanges> {
         let latest = self.snapshots.latest()?;
         let current = self.current_tree()?;
@@ -891,8 +891,8 @@ impl Repo {
         Ok(changes_since(latest.as_ref(), &current, &excluded))
     }
 
-    /// 최신 스냅샷 이후 달라진 파일과 폴더 수. 수정 시각과 크기가 같은 파일은 다시 읽지 않는다.
-    /// 앱을 켤 때 꺼져 있던 동안의 변경을 확인할지 정한다.
+    /// Number of files and folders changed since the latest snapshot. Files with the same modification time and size are not reread.
+    /// Decides whether to check for changes made while the app was not running.
     pub fn set_startup_check(&self, enabled: bool) -> Result<()> {
         self.exclusive(|| {
             let mut policy = self.policy()?;
@@ -901,8 +901,8 @@ impl Repo {
         })
     }
 
-    /// 저장해 둔 파일 기록을 버린다. 다음 확인은 모든 파일을 다시 읽는다(정밀 검사).
-    /// 같은 프로젝트를 연 다른 `Repo` 도 다음 확인에서 메모리 기록을 버린다.
+    /// Drops the saved file record. The next check rereads every file (full check).
+    /// Other `Repo`s on the same project also drop their in-memory record on their next check.
     pub fn forget_scan_cache(&self) {
         let mut epochs = CACHE_EPOCHS.lock().unwrap_or_else(|e| e.into_inner());
         let epoch = epochs.entry(self.root.clone()).or_insert(0);
@@ -919,16 +919,16 @@ impl Repo {
         let gate = gate_for(&COUNTING, &self.root);
         let _counting = gate.lock().unwrap_or_else(|e| e.into_inner());
         let policy = self.policy()?;
-        // 기록을 읽기 전에 세대를 잡아야, 그 사이 정밀 검사로 버린 기록을 다시 쓰지 않는다.
+        // Take the generation before reading the record, so a record dropped by a full check in between is not reused.
         let epoch = cache_epoch(&self.root);
         let old = self.status_seed(policy.objects_generation);
         let excluded = policy.filter();
         let mut scan = self.scan_hashes(&old, &excluded, hash_only)?;
         let cache = std::mem::take(&mut scan.cache);
-        // 세는 동안 기록을 버렸으면 예전 기록에서 온 해시가 섞였을 수 있으므로 남기지 않는다.
+        // If the record was dropped while counting, hashes from the old record may be mixed in, so do not keep it.
         if_epoch_unchanged(&self.root, epoch, || {
             if cache != old {
-                // 저장하지 못해도 다음에 다시 읽을 뿐이다.
+                // Failing to save only means rereading next time.
                 let _ = scan_cache::save_status(&self.storage_root, policy.objects_generation, &cache);
             }
             STATUS_CACHE
@@ -941,9 +941,9 @@ impl Repo {
         Ok(changes_since(latest.as_ref(), &tree, &excluded).total())
     }
 
-    /// 변경 개수를 셀 때 시작할 기록. 이 프로세스에서 이미 확인했으면 메모리 기록을, 아니면 지난번에
-    /// 센 기록과 회차를 저장하며 남긴 기록을 합친 것을 쓴다. 메모리 기록은 회차 저장과 개수 세기가
-    /// 모두 채우므로 지금 파일 전체를 담고 있다.
+    /// Starting record for counting changes: the in-memory record if this process has already checked, otherwise the
+    /// last count's record merged with the one left by snapshot saves. Snapshot saves and counting both fill the
+    /// in-memory record, so it covers all current files.
     fn status_seed(&self, generation: u64) -> BTreeMap<String, FileMeta> {
         let memory = STATUS_CACHE
             .lock()
@@ -969,7 +969,7 @@ impl Repo {
         self.commit_snapshot(note, tree, changes, latest)
     }
 
-    /// scan 결과를 받아 Snapshot 을 실제로 디스크에 기록. 중복 스캔 방지용 내부 공통.
+    /// Writes a Snapshot to disk from a scan result. Shared internal path that avoids a second scan.
     fn commit_snapshot(
         &self,
         note: impl Into<String>,
@@ -987,21 +987,21 @@ impl Repo {
         snap.excluded = policy.excluded;
         self.snapshots.save_new(&snap)?;
 
-        // 원본 폴더 미러 갱신 — foldersvn 이 작동 안 해도 탐색기로 복원 가능.
-        // 실패해도 스냅샷 자체는 성공으로 처리(blob 저장이 핵심이고 미러는 보조).
-        // 실패 원인은 `mirror_warning` 으로 읽을 수 있게 남는다.
+        // Update the original folder mirror, so Explorer can restore even when foldersvn does not run.
+        // A failure still counts the snapshot as successful (blob storage is primary; the mirror is auxiliary).
+        // The cause of a failure is kept and readable via `mirror_warning`.
         let _ = self.sync_latest_mirror(&snap);
 
         Ok(id)
     }
 
-    /// `{storage_root}/latest/` 를 지정된 스냅샷의 파일 구조로 증분 동기화.
-    /// 블롭 저장소(`objects/`) 와 별도로, 사용자가 foldersvn 없이도 윈도우 탐색기만으로
-    /// 원본 파일 구조를 바로 볼 수 있게 하는 안전장치.
+    /// Incrementally syncs `{storage_root}/latest/` to the file tree of the given snapshot.
+    /// Separate from the blob store (`objects/`), a safeguard that shows the original file tree
+    /// with Windows Explorer alone, without foldersvn.
     ///
-    /// `latest/` 에 마지막으로 반영한 스냅샷과 비교해 달라진 파일만 쓰고 지운다. 그 기록이 없거나
-    /// 해당 스냅샷을 읽을 수 없으면 `latest/` 의 파일을 모두 검사한다.
-    /// 결과는 `mirror_warning` 으로도 남는다. 실패하면 원인을 기록하고, 성공하면 기록을 지운다.
+    /// Writes and deletes only files that differ from the snapshot last applied to `latest/`. If that record is missing or
+    /// the snapshot cannot be read, every file in `latest/` is checked.
+    /// The result is also kept via `mirror_warning`: on failure the cause is recorded, on success the record is deleted.
     pub fn sync_latest_mirror(&self, snap: &Snapshot) -> Result<()> {
         self.exclusive(|| {
             let result = self.sync_latest_mirror_locked(snap);
@@ -1010,15 +1010,15 @@ impl Repo {
         })
     }
 
-    /// latest 복사본을 마지막으로 갱신할 때 실패했으면 그 원인. 백업 회차는 저장됐지만 탐색기로 볼
-    /// 수 있는 사본이 최신이 아니라는 뜻이다. 다음 갱신이 성공하면 None 이 된다.
+    /// Cause of the last failed update of the latest copy. The backup snapshot was saved, but the copy browsable in
+    /// Explorer is not current. Becomes None after the next successful update.
     pub fn mirror_warning(&self) -> Option<String> {
         let text = fs::read_to_string(self.storage_root.join(MIRROR_WARNING_FILE)).ok()?;
         let text = text.trim();
         (!text.is_empty()).then(|| text.to_string())
     }
 
-    /// 기록하지 못해도 백업 회차에는 영향이 없으므로 무시한다.
+    /// Failing to record this does not affect backup snapshots, so it is ignored.
     fn record_mirror_result(&self, result: &Result<()>) {
         let path = self.storage_root.join(MIRROR_WARNING_FILE);
         match result {
@@ -1049,7 +1049,7 @@ impl Repo {
             Some((id, files)) if id == state.snapshot_id => Some(files),
             _ => self.snapshots.load(state.snapshot_id).ok().map(|s| s.files),
         });
-        // 기록을 먼저 지워, 갱신 중 중단되면 다음에 전체를 검사하게 한다.
+        // Delete the record first so an interrupted update leads to a full check next time.
         let state_path = self.storage_root.join(MIRROR_STATE_FILE);
         if let Err(e) = fs::remove_file(&state_path) {
             if e.kind() != ErrorKind::NotFound {
@@ -1064,7 +1064,7 @@ impl Repo {
             pending.insert(rel.to_string());
         };
 
-        // 1) 남아 있을 수 있는 파일 중 스냅샷에 없는 것을 삭제
+        // 1) Delete files that may remain but are not in the snapshot
         let retry = state.map(|s| s.pending).unwrap_or_default();
         let existing: BTreeSet<String> = match &prev {
             Some(prev) => prev.keys().chain(&retry).cloned().collect(),
@@ -1081,13 +1081,13 @@ impl Repo {
             }
         }
 
-        // 2) 내용이 다르거나 확인이 필요한 파일만 쓰기
+        // 2) Write only files whose content differs or needs checking
         let mut amount = Amount {
             total_files: snap.files.len() as u64,
             ..Default::default()
         };
         progress::report(Phase::Mirror, &amount, "");
-        // 직전 반영 기록이 있으면 바뀐 파일만 고른다. 없으면 모든 파일을 읽어 비교해야 한다.
+        // With a record of the last applied snapshot, pick only changed files. Without it, every file must be read and compared.
         let files: Vec<(&String, &String)> = snap
             .files
             .iter()
@@ -1119,7 +1119,7 @@ impl Repo {
         );
         progress::report(Phase::Mirror, &amount, "");
 
-        // 3) 반영한 스냅샷 기록
+        // 3) Record the applied snapshot
         let state = MirrorState {
             snapshot_id: snap.id,
             pending,
@@ -1135,7 +1135,7 @@ impl Repo {
         Ok(())
     }
 
-    /// 다음 갱신 때 `latest/` 를 전체 검사하게 한다.
+    /// Makes the next update check all of `latest/`.
     pub(crate) fn reset_mirror_state(&self) -> Result<()> {
         remove_if_exists(&self.storage_root.join(MIRROR_STATE_FILE))
     }
@@ -1145,11 +1145,11 @@ impl Repo {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// 백업 데이터를 `base` 아래에 쓰고 크기를 반환한다.
-    /// 백업 데이터를 메모리에 모두 올리지 않고 같은 폴더의 임시 파일에 복사하면서 해시를 검사한 뒤
-    /// 바꿔치기한다. 중간에 멈춰도 반쯤 쓰인 파일이 남지 않는다. `durable` 이면 디스크에 기록된
-    /// 것을 확인한 뒤 바꾼다. `check` 는 바꿔치기 직전에 대상 경로로 호출하며, 실패하면 대상을
-    /// 건드리지 않는다.
+    /// Writes backup data under `base` and returns its size.
+    /// Copies backup data into a temp file in the same folder without loading it into memory, verifies the hash, then
+    /// swaps it in. An interruption never leaves a half-written file. If `durable`, the swap happens after the data is
+    /// confirmed on disk. `check` is called with the target path right before the swap; if it fails, the target is
+    /// left untouched.
     fn write_object(
         &self,
         base: &Path,
@@ -1164,7 +1164,7 @@ impl Repo {
         let tmp = temp_path(&dest);
         let written = (|| -> Result<u64> {
             let size = self.objects.copy_to_durable(hash, &tmp, durable, |_| {})?;
-            // 복사하는 동안 대상이 바뀌었을 수 있으므로 바꾸기 직전에 확인한다.
+            // The target may have changed during the copy, so check right before swapping.
             check(&dest)?;
             fs::rename(&tmp, &dest).with_context(|| format!("rename {tmp:?}"))?;
             Ok(size)
@@ -1175,11 +1175,11 @@ impl Repo {
         written
     }
 
-    /// 현재 최신 스냅샷 기준으로 미러 재동기화. 스냅샷이 없으면 미러를 깨끗이 비움.
-    /// 외부 조작으로 미러가 손상됐을 수 있다는 가정이라 기록을 지우고 풀 재작성.
+    /// Resyncs the mirror to the current latest snapshot. Without snapshots, the mirror is emptied.
+    /// Assumes outside changes may have damaged the mirror, so the record is deleted and everything rewritten.
     pub fn resync_latest_mirror(&self) -> Result<()> {
         self.exclusive(|| {
-            // 스냅샷을 읽지 못하면 기존 미러를 지우지 않는다.
+            // If the snapshot cannot be read, the existing mirror is not deleted.
             let latest = self.snapshots.latest()?;
             if latest.is_none() && !self.snapshots.list()?.is_empty() {
                 bail!("{}", crate::tr!("정상인 스냅샷이 없어 latest 복사본을 바꾸지 않았습니다.", "There is no healthy snapshot, so the latest copy was not changed."));
@@ -1196,9 +1196,9 @@ impl Repo {
         })
     }
 
-    /// 변경이 있을 때만 스냅샷 생성. 생성 시 Some(id), 변경 없으면 None.
-    /// 2026-12-03: scan 을 한 번만 수행한다. diff_against_latest 와 create_snapshot 을 따로 부르면
-    /// 전체 스캔이 두 번 돈다.
+    /// Creates a snapshot only when there are changes. Some(id) if created, None if no changes.
+    /// 2026-12-03: Scans only once. Calling diff_against_latest and create_snapshot separately
+    /// runs the full scan twice.
     pub fn create_snapshot_if_changed(&self, note: impl Into<String>) -> Result<Option<u64>> {
         self.exclusive(|| self.create_snapshot_if_changed_locked(note))
     }
@@ -1207,7 +1207,7 @@ impl Repo {
         self.snapshot_if_changed_keeping_tree(note, false).map(|(id, _)| id)
     }
 
-    /// 변경이 있으면 스냅샷을 만든다. `keep` 이면 스캔한 현재 상태도 함께 반환한다.
+    /// Creates a snapshot if there are changes. With `keep`, also returns the scanned current state.
     fn snapshot_if_changed_keeping_tree(
         &self,
         note: impl Into<String>,
@@ -1232,10 +1232,10 @@ impl Repo {
         Ok((Some(id), kept))
     }
 
-    /// 자동 백업. 최초 확정 전에는 첫 스냅샷만 만든다.
+    /// Automatic backup. Before the first confirmation, only the first snapshot is created.
     pub fn create_auto_snapshot(&self, note: impl Into<String>) -> Result<Option<u64>> {
         self.exclusive(|| {
-            // 첫 스냅샷이 손상됐으면 현재 상태라도 남도록 다시 만든다.
+            // If the first snapshot is damaged, create it again so at least the current state is kept.
             if self.policy()?.awaiting_baseline && self.snapshots.latest()?.is_some() {
                 return Ok(None);
             }
@@ -1243,13 +1243,13 @@ impl Repo {
         })
     }
 
-    /// 롤백을 실제로 수행하지 않고, 대상 스냅샷으로 되돌릴 때 현재 상태 대비
-    /// 어떤 파일이 생성/수정/삭제될지 미리 계산한다.
-    /// 보호(guard) 등록된 파일·폴더는 rollback 대상에서 자동 제외되므로 `protected`
-    /// 필드에만 담기고 to_create/to_modify/to_delete 에선 빠진다.
+    /// Computes in advance, without actually rolling back, which files would be created/modified/deleted
+    /// relative to the current state when returning to the target snapshot.
+    /// Files and folders under restore protection (guard) are excluded from rollback automatically, so they appear only in
+    /// the `protected` field and are left out of to_create/to_modify/to_delete.
     ///
-    /// 화면 표시용이므로 수정 시각과 크기가 그대로인 파일은 기록된 해시를 쓴다. 실제 롤백은
-    /// 모든 파일을 다시 읽어 판단한다. 같은 프로젝트의 미리보기는 하나씩 실행한다.
+    /// For display only, so files with unchanged modification time and size use recorded hashes. An actual rollback
+    /// rereads every file to decide. Previews of the same project run one at a time.
     pub fn preview_rollback(&self, snapshot_id: u64) -> Result<RollbackPreview> {
         let gate = gate_for(&PREVIEWING, &self.root);
         let _previewing = gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -1302,8 +1302,8 @@ impl Repo {
         Ok(preview)
     }
 
-    /// `snap` 상태로 만들 때 새로 만들 빈 폴더와 지울 빈 폴더. 폴더를 기록하지 않은
-    /// 스냅샷이면 어떤 폴더가 있었는지 모르므로 바꾸지 않는다.
+    /// Empty folders to create and to delete when bringing the tree to `snap`. If the snapshot does not record
+    /// folders, which folders existed is unknown, so nothing is changed.
     fn folder_changes(&self, snap: &Snapshot, current: &Tree) -> (Vec<String>, Vec<String>) {
         let (Some(empty), Some(target)) = (&snap.empty_folders, snap.folders()) else {
             return Default::default();
@@ -1312,7 +1312,7 @@ impl Repo {
         let delete = empty_folders(current.files.keys(), &current.folders)
             .into_iter()
             .filter(|path| !target.contains(path))
-            // 저장하지 않는 파일이나 폴더가 들어 있으면 지우지 않는다.
+            // Do not delete if it contains files or folders that are not saved.
             .filter(|path| {
                 fs::read_dir(self.root.join(path)).is_ok_and(|mut dir| dir.next().is_none())
             })
@@ -1320,14 +1320,14 @@ impl Repo {
         (create, delete)
     }
 
-    /// 롤백 실행 직전에 현재 상태를 자동 보존 스냅샷으로 저장한 뒤 복구.
-    /// 변경 사항이 없어 자동 보존이 생략된 경우 autosave_id = None.
-    /// 성공 시 restore_log 에도 액션을 기록해 undo/redo 가 가능해진다.
+    /// Saves the current state as an autosave snapshot right before rollback, then restores.
+    /// autosave_id = None when the autosave is skipped because there are no changes.
+    /// On success the action is also recorded in restore_log, enabling undo/redo.
     pub fn rollback_with_autosave(&self, snapshot_id: u64) -> Result<RollbackOutcome> {
         self.rollback_with_autosave_impl(snapshot_id, None)
     }
 
-    /// 선택한 파일만 자동 보존·undo 체인 포함해서 되돌림.
+    /// Rolls back only the selected files, including autosave and the undo chain.
     pub fn rollback_selected_with_autosave(
         &self,
         snapshot_id: u64,
@@ -1357,9 +1357,9 @@ impl Repo {
         self.run_restore(RestoreKind::Rollback, snapshot_id, selected, None, note)
     }
 
-    /// 현재 상태를 저장하고 진행 기록을 남긴 뒤 `target_id` 로 복원한다. 모두 복원했을 때만
-    /// 진행 기록을 지우고 되돌리기 기록을 바꾼다. 일부만 복원됐거나 중간에 멈추면 진행 기록이
-    /// 남아 이어서 하거나 롤백 전으로 되돌릴 수 있다. `resumed` 는 이어서 하는 진행 기록이다.
+    /// Saves the current state, writes a progress record, then restores to `target_id`. Only after a full restore
+    /// are the progress record deleted and the undo record updated. On a partial restore or interruption the progress
+    /// record remains so the rollback can be resumed or reverted. `resumed` is the progress record being resumed.
     fn run_restore(
         &self,
         kind: RestoreKind,
@@ -1376,7 +1376,7 @@ impl Repo {
             self.remove_restore_temps();
         }
         let (autosave_id, saved, current) = self.save_current_state(note, selected.as_deref())?;
-        // 이어서 할 때도 처음 롤백하기 직전 상태로 되돌릴 수 있어야 한다.
+        // Even when resuming, it must be possible to go back to the state right before the first rollback.
         let saved_id = resumed.map_or(saved.id, |pending| pending.saved_id);
         PendingRestore {
             kind,
@@ -1387,7 +1387,7 @@ impl Repo {
         }
         .save(&self.storage_root)?;
 
-        // 오류는 원본을 바꾸기 전의 검사에서만 나므로, 새로 시작한 롤백이면 진행 기록을 지운다.
+        // Errors come only from checks before the original is changed, so a newly started rollback deletes its progress record.
         let restored = match self.rollback_paths_locked(
             target_id,
             selected.as_deref(),
@@ -1426,7 +1426,7 @@ impl Repo {
         })
     }
 
-    /// 멈춘 롤백이 프로젝트 폴더에 남긴 임시 파일을 지운다. 백업하지 않는 폴더는 보지 않는다.
+    /// Deletes temp files an interrupted rollback left in the project folder. Folders not backed up are skipped.
     fn remove_restore_temps(&self) {
         let entries = WalkDir::new(&self.root).into_iter().filter_entry(|e| {
             e.depth() == 0
@@ -1441,7 +1441,7 @@ impl Repo {
         }
     }
 
-    /// 중간에 멈춘 롤백을 처음 목표대로 끝낸다. 멈춘 롤백이 없으면 None.
+    /// Finishes an interrupted rollback toward its original target. None if there is no interrupted rollback.
     pub fn resume_restore(&self) -> Result<Option<RollbackOutcome>> {
         self.exclusive(|| {
             let Some(pending) = PendingRestore::load(&self.storage_root)? else {
@@ -1454,7 +1454,7 @@ impl Repo {
         })
     }
 
-    /// 중간에 멈춘 롤백을 취소하고, 원본을 바꾸기 직전 상태로 되돌린다. 되돌리기 기록은 그대로다.
+    /// Cancels an interrupted rollback and returns to the state right before the original was changed. The undo record is unchanged.
     pub fn cancel_restore(&self) -> Result<Option<RollbackOutcome>> {
         self.exclusive(|| {
             let Some(pending) = PendingRestore::load(&self.storage_root)? else {
@@ -1483,12 +1483,12 @@ impl Repo {
         })
     }
 
-    /// 복원으로 바뀔 현재 상태를 저장하고, 그 상태를 담은 스냅샷과 스캔한 현재 상태를 반환한다.
-    /// 수정 시각이 그대로인 변경도 저장되도록, 복원으로 바뀔 파일은 기록을 쓰지 않고 다시 읽는다.
-    /// `selected` 가 있으면 그 파일만 다시 읽고 나머지는 기록을 쓴다. 선택 복원은 고른 파일만
-    /// 바꾸므로 보존해야 할 내용도 그 파일뿐이다. 저장소 잠금을 잡은 채 호출하므로 반환한 현재
-    /// 상태를 복원 판단에 그대로 쓴다. 스캔한 뒤 바뀐 파일은 복원할 때 수정 시각과 크기로 찾아
-    /// 건드리지 않는다.
+    /// Saves the current state about to be changed by restore and returns the snapshot holding it and the scanned current state.
+    /// Files about to be restored are reread without the record, so changes with an unchanged modification time are saved too.
+    /// With `selected`, only those files are reread and the record is used for the rest. Selective restore changes only the
+    /// chosen files, so only they need preserving. Called while holding the storage lock, so the returned current
+    /// state is used directly for restore decisions. Files changed after the scan are detected at restore time by
+    /// modification time and size and left untouched.
     fn save_current_state(
         &self,
         note: String,
@@ -1538,8 +1538,8 @@ impl Repo {
         })
     }
 
-    /// 되돌리기: 가장 최근 롤백의 "롤백 직전 상태" 스냅샷으로 복구.
-    /// pre_rollback_ref 가 우선 사용되고, 없으면 (구버전 로그 호환) autosave_id 로 폴백.
+    /// Undo: restore to the "state just before rollback" snapshot of the most recent rollback.
+    /// pre_rollback_ref is used first; if absent (old log format), falls back to autosave_id.
     pub fn undo_restore(&self) -> Result<Option<RollbackOutcome>> {
         self.exclusive(|| self.undo_restore_locked())
     }
@@ -1552,7 +1552,7 @@ impl Repo {
         };
         let ref_id = action.pre_rollback_ref.or(action.autosave_id);
         let Some(ref_id) = ref_id else {
-            // 복원 참조가 전혀 없으면 커서만 한 칸 뒤로 (안전장치)
+            // With no restore reference at all, only move the cursor back one step (safeguard)
             log.step_back();
             log.save(&foldersvn)?;
             return Ok(Some(RollbackOutcome {
@@ -1566,14 +1566,14 @@ impl Repo {
                 ),
             }));
         };
-        // 롤백 이후의 작업도 잃지 않도록 먼저 저장한다. 선택 복원이었으면 같은 범위에만 적용한다.
+        // Save first so work done after the rollback is not lost. For a selective restore, apply to the same scope only.
         let note = format!("되돌리기 전 자동 보존 (#{ref_id} 로 복구)");
         let selected = action.selected_paths.clone();
         self.run_restore(RestoreKind::Undo, ref_id, selected, None, note)
             .map(Some)
     }
 
-    /// 다시하기: 되돌린 롤백을 다시 수행.
+    /// Redo: perform the undone rollback again.
     pub fn redo_restore(&self) -> Result<Option<RollbackOutcome>> {
         self.exclusive(|| self.redo_restore_locked())
     }
@@ -1595,29 +1595,29 @@ impl Repo {
         self.rollback_paths(snapshot_id, None)
     }
 
-    /// 선택된 파일만 해당 스냅샷 상태로 복원. 나머지 파일은 그대로 유지.
-    /// 자동 보존·undo 체인은 포함하지 않음(상위 wrapper 가 담당).
+    /// Restores only the selected files to the given snapshot state. Other files are kept.
+    /// Does not include autosave or the undo chain (handled by the outer wrapper).
     pub fn rollback_selected(&self, snapshot_id: u64, paths: &[String]) -> Result<usize> {
         self.rollback_paths(snapshot_id, Some(paths))
     }
 
-    /// rollback / rollback_selected 공통 코어. `selected = None` 이면 전체 롤백,
-    /// `Some(paths)` 면 그 파일 경로들에만 적용 (추가·수정·삭제 모두 범위 내로 제한).
-    /// 보호(guard) 등록된 경로는 selected 포함 여부와 무관하게 항상 **건너뜀**.
-    /// 지금 제외했거나 스냅샷을 저장할 때 제외했던 경로. 복원할 때 쓰지도 지우지도 않는다.
+    /// Shared core of rollback / rollback_selected. `selected = None` means full rollback,
+    /// `Some(paths)` applies only to those paths (create, modify and delete all limited to that scope).
+    /// Paths under restore protection (guard) are always **skipped**, whether or not they are in selected.
+    /// Paths excluded now or when the snapshot was saved. Restore neither writes nor deletes them.
     fn restore_exclusions(&self, snap: &Snapshot) -> Result<RestoreExclusions> {
-        // 두 목록의 예외가 서로의 제외를 풀지 않도록 따로 검사한다.
+        // Check the two lists separately so the exceptions of one do not undo the exclusions of the other.
         Ok(RestoreExclusions(self.policy()?.filter(), PathFilter::new(&snap.excluded)))
     }
 
     fn rollback_paths(&self, snapshot_id: u64, selected: Option<&[String]>) -> Result<usize> {
-        // 자동 보존 없이 바꾸므로 지금 상태를 정확히 읽어 비교한다.
+        // Changes are made without autosave, so read the current state exactly for comparison.
         self.exclusive(|| self.rollback_paths_locked(snapshot_id, selected, None))?
             .into_result()
     }
 
-    /// `saved` 는 방금 저장한 현재 상태의 스냅샷과 그때 스캔한 현재 상태다. 없으면 지금 모든
-    /// 파일을 읽어 현재 상태를 만든다.
+    /// `saved` is the snapshot of the current state just saved and the current state scanned then. If None, every
+    /// file is read now to build the current state.
     fn rollback_paths_locked(
         &self,
         snapshot_id: u64,
@@ -1633,10 +1633,10 @@ impl Repo {
         self.restore_snapshot_locked(&snap, selected, saved, current, &excluded)
     }
 
-    /// 바꿀 파일과 백업 데이터를 모두 검사한 뒤에만 디스크를 바꾼다.
-    /// `saved` 를 받으면 바뀔 파일이 그 스냅샷으로 되살릴 수 있는 상태인지도 확인한다.
-    /// `current` 는 판단에 쓰는 현재 상태다. 파일을 쓰거나 지우기 직전에 수정 시각과 크기가
-    /// `current` 를 스캔할 때와 같은지 확인하고, 다르면 그 파일은 건드리지 않고 실패로 남긴다.
+    /// Changes the disk only after checking all files to change and their backup data.
+    /// Given `saved`, also checks that the files to change can be recovered from that snapshot.
+    /// `current` is the current state used for decisions. Right before writing or deleting a file, checks that its
+    /// modification time and size match the scan of `current`; if not, that file is left untouched and recorded as failed.
     fn restore_snapshot_locked(
         &self,
         snap: &Snapshot,
@@ -1650,7 +1650,7 @@ impl Repo {
         let selected_set: Option<HashSet<&str>> =
             selected.map(|p| p.iter().map(|s| s.as_str()).collect());
         let is_in_scope = |rel: &str| -> bool {
-            // 보호 경로는 어떤 경우에도 건드리지 않음 — 선택 복원에서 명시적으로 체크됐어도 제외.
+            // Never touch protected paths, even if explicitly checked in selective restore.
             if guard.is_protected(rel) || is_generated(rel) || excluded.matches(rel) {
                 return false;
             }
@@ -1666,7 +1666,7 @@ impl Repo {
             .filter(|rel| !snap.files.contains_key(*rel) && is_in_scope(rel))
             .map(String::as_str)
             .collect();
-        // 이미 같은 파일은 쓰지 않는다. 다른 프로그램이 사용 중이어도 복원이 실패하지 않는다.
+        // Identical files are not written, so restore does not fail when another program is using them.
         let to_write: Vec<(&str, &str)> = snap
             .files
             .iter()
@@ -1678,7 +1678,7 @@ impl Repo {
         create_folders.retain(|rel| is_in_scope(rel));
         delete_folders.retain(|rel| is_in_scope(rel));
         if let Some(saved) = saved {
-            // 되돌릴 때 다시 만들 수 있는 폴더만 지운다.
+            // Delete only folders that can be recreated on undo.
             let saved = saved.folders().unwrap_or_default();
             delete_folders.retain(|rel| saved.contains(rel));
         }
@@ -1705,7 +1705,7 @@ impl Repo {
         };
         for rel in &to_delete {
             let removed = checked_target(&self.root, rel).and_then(|path| {
-                // 확인한 뒤 바뀐 파일은 지우지 않는다. 이미 없으면 지울 것도 없다.
+                // Files changed after the check are not deleted. If already gone, there is nothing to delete.
                 if !current.check_unchanged(rel, &path)? {
                     return Ok(false);
                 }
@@ -1723,7 +1723,7 @@ impl Repo {
         }
         for rel in &delete_folders {
             let removed = checked_target(&self.root, rel).and_then(|path| {
-                // 비어 있는 폴더만 지워진다. 확인한 뒤 파일이 생긴 폴더는 그대로 둔다.
+                // Only empty folders are deleted. Folders that gained files after the check are kept.
                 match fs::remove_dir(&path) {
                     Ok(()) => remove_empty_parent_dirs(&self.root, &path, &keep_folders),
                     Err(e)
@@ -1746,7 +1746,7 @@ impl Repo {
         };
         for (i, (rel, hash)) in to_write.iter().enumerate() {
             progress::report(Phase::Restore, &amount, rel);
-            // 복사를 시작하기 전에도 확인해, 바뀐 파일 때문에 큰 데이터를 헛되이 복사하지 않는다.
+            // Check before starting the copy as well, so a changed file does not waste a large copy.
             let written = checked_target(&self.root, rel)
                 .and_then(|path| current.check_unchanged(rel, &path))
                 .and_then(|_| {
@@ -1766,7 +1766,7 @@ impl Repo {
                         continue;
                     }
                     result.failed.push(crate::tr!("{rel} (쓰기 실패): {e:#}", "{rel} (write failed): {e:#}"));
-                    // 공간이 부족한데 계속하면 나머지 원본까지 빈 파일이 될 수 있다.
+                    // Continuing when space runs out could turn the remaining originals into empty files.
                     if is_storage_full(&e) {
                         let rest = to_write[i + 1..].iter();
                         result
@@ -1788,8 +1788,8 @@ impl Repo {
             }
         }
 
-        // 미러 재구성은 전체 롤백에서만. 선택 복원은 디스크 상태 ≠ snap 이라 미러를 그대로 두고,
-        // 다음 번 통상 스냅샷이 쌓일 때 자연스럽게 갱신됨.
+        // Rebuild the mirror only on full rollback. Selective restore leaves disk state != snap, so the mirror is kept
+        // and catches up with the next regular snapshot.
         if selected.is_none() && result.failed.is_empty() {
             let _ = self.sync_latest_mirror(snap);
         }
@@ -1797,13 +1797,13 @@ impl Repo {
         Ok(result)
     }
 
-    /// 복원에 쓸 백업 데이터를 모두 검사한다. 하나라도 없거나 손상됐으면 실패한다.
+    /// Verifies all backup data needed for restore. Fails if any is missing or damaged.
     pub(crate) fn verify_objects(&self, files: &[(&str, &str)]) -> Result<()> {
         self.verify_objects_into(files, &mut BTreeMap::new())
     }
 
-    /// `verify_objects` 와 같고, 검사한 해시와 결과를 `checked` 에 남긴다. 이미 있는 해시는 다시
-    /// 읽지 않는다.
+    /// Same as `verify_objects`, recording checked hashes and results in `checked`. Hashes already present are not
+    /// reread.
     fn verify_objects_into(
         &self,
         files: &[(&str, &str)],
@@ -1819,9 +1819,9 @@ impl Repo {
         Ok(())
     }
 
-    /// 바뀔 파일의 현재 내용이 `saved` 에 정확히 저장돼 있는지 확인한다.
-    /// 백업 데이터가 손상됐으면 정상인 현재 파일로 다시 저장한다. `verified` 에서 정상으로 확인된
-    /// 해시는 다시 읽지 않는다.
+    /// Checks that the current content of files about to change is stored exactly in `saved`.
+    /// If the backup data is damaged, stores it again from the intact current file. Hashes confirmed valid in
+    /// `verified` are not reread.
     fn ensure_recoverable<'a>(
         &self,
         changed: impl Iterator<Item = &'a str>,
@@ -1829,13 +1829,13 @@ impl Repo {
         saved: &Snapshot,
         verified: &BTreeMap<String, bool>,
     ) -> Result<()> {
-        // 윈도우에서는 대소문자만 다른 이름이 같은 파일을 가리킨다.
+        // On Windows, names differing only in case refer to the same file.
         let known: HashSet<String> = current.keys().map(|rel| rel.to_lowercase()).collect();
         let mut unsaved = Vec::new();
         for rel in changed {
             let path = checked_target(&self.root, rel)?;
             let Some(hash) = current.get(rel) else {
-                // 백업에서 제외된 기존 파일은 저장돼 있지 않으므로 덮어쓰면 되살릴 수 없다.
+                // Existing files excluded from backup are not stored, so overwriting them is unrecoverable.
                 if path.is_file() && !known.contains(&rel.to_lowercase()) {
                     unsaved.push(rel.to_string());
                 }
@@ -1846,7 +1846,7 @@ impl Repo {
             } else if verified.get(hash) == Some(&true) {
                 continue;
             } else if self.objects.verify(hash).is_err() {
-                // 지금 파일이 저장한 내용 그대로일 때만 그 파일로 백업 데이터를 고친다.
+                // Repair the backup data from the file only when the file still has exactly the saved content.
                 let same = ObjectStore::hash_file(&path).is_ok_and(|h| h == *hash);
                 if same && self.objects.save_file_verified(&path)? == *hash {
                     continue;
@@ -1863,11 +1863,11 @@ impl Repo {
         Ok(())
     }
 
-    // ───────── 중앙 저장소 전환/복구 ─────────
+    // ───────── Central storage migration/recovery ─────────
 
-    /// 기존 `.foldersvn/` 저장소 내용을 중앙 저장소의 새 UUID 디렉터리로 옮기고
-    /// 프로젝트 루트에 `.foldersvn-link` 를 남긴다. 스냅샷·오브젝트 전부 그대로 보존.
-    /// 반환값은 새로 부여된 project_id.
+    /// Moves the contents of the existing `.foldersvn/` storage into a new UUID directory in central storage and
+    /// leaves `.foldersvn-link` in the project root. All snapshots and objects are kept as is.
+    /// Returns the newly assigned project_id.
     pub fn migrate_to_central(
         project_root: &Path,
         central_root: &Path,
@@ -1891,26 +1891,26 @@ impl Repo {
         let project_id = new_project_id();
         let dest = project_dir(central_root, &project_id);
         if dest.exists() {
-            // UUID v4 충돌은 사실상 불가능하지만 혹시 모를 상황 대비.
+            // UUID v4 collisions are practically impossible, but guard against them anyway.
             return Err(anyhow!("{}", crate::tr!("대상 디렉터리가 이미 존재합니다: {dest:?}", "The target folder already exists: {dest:?}")));
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        // 옮기는 동안 같은 저장소를 바꾸는 작업이 없게 한다. 같은 볼륨이면 이름만 바꾸고, 아니면
-        // 모든 파일을 복사해 원본과 비교한 뒤 디스크에 기록한다. 메타와 연결 파일까지 쓴 뒤에만
-        // 원본을 지우므로, 중간에 실패하면 원본 저장소가 그대로 남는다.
+        // No other operation may modify the same storage during the move. On the same volume it is only renamed;
+        // otherwise every file is copied, compared with the original and flushed to disk. The original is deleted only
+        // after the metadata and link file are written, so on failure the original storage remains intact.
         //
-        // 윈도우에서는 안의 파일이 열려 있는 폴더의 이름을 바꿀 수 없으므로, 이 프로세스 안의 잠금만
-        // 잡고 먼저 이름을 바꿔 본다. 다른 프로세스가 저장소를 쓰는 중이면 이름 바꾸기가 실패하고,
-        // 그때는 잠금 파일까지 잡아 그 작업이 끝나기를 기다린 뒤 복사한다.
+        // On Windows a folder containing open files cannot be renamed, so take only the in-process lock and try
+        // the rename first. If another process is using the storage the rename fails, and then the lock file is
+        // taken too, waiting for that operation to finish before copying.
         let key = fs::canonicalize(&foldersvn).unwrap_or_else(|_| foldersvn.clone());
         let gate = gate_for(&STORAGE_LOCKS, &key);
-        // 이 스레드가 이미 잠금을 잡고 있으면 다시 잡지 않는다. 다시 잡으면 끝나지 않고 기다린다.
+        // If this thread already holds the lock, do not take it again; doing so would wait forever.
         let nested = HELD_LOCKS.with(|held| held.borrow().contains(&key));
-        // 잠금 파일은 원본을 지우기 전에 닫아야 하지만, 이 프로세스 안의 잠금은 지울 때까지 유지해
-        // 오래 열린 다른 Repo 가 지우는 중인 폴더에 회차를 쓰지 않게 한다.
+        // The lock file must be closed before deleting the original, but the in-process lock is held until deletion so
+        // a long-lived Repo does not write snapshots into the folder being deleted.
         let _gate = (!nested).then(|| gate.lock().unwrap_or_else(|e| e.into_inner()));
         let copied = {
             let renamed = fs::rename(&foldersvn, &dest).is_ok();
@@ -1940,7 +1940,7 @@ impl Repo {
             if let Err(e) = linked {
                 let _ = fs::remove_file(ProjectLink::path_in(&root));
                 if renamed {
-                    // 이름을 되돌리지 못하면 데이터가 중앙 저장소 쪽에 남으므로 지우지 않는다.
+                    // If the rename cannot be reverted, the data remains in central storage, so do not delete it.
                     if let Err(back) = fs::rename(&dest, &foldersvn) {
                         return Err(e.context(crate::tr!(
                             "연결 정보를 쓰지 못했고 저장소를 원래 위치로 되돌리지도 못했습니다. 저장소는 {dest:?} 에 있습니다: {back}", "Could not write the link info, and could not move the storage back. The storage is at {dest:?}: {back}"
@@ -1954,8 +1954,8 @@ impl Repo {
             !renamed
         };
 
-        // 잠금 파일을 닫은 뒤에 지운다. 연결 파일이 이미 중앙 저장소를 가리키므로 이후에는 원본을
-        // 쓰지 않는다.
+        // Delete after closing the lock file. The link file already points to central storage, so the original
+        // is not used afterwards.
         if copied && let Err(e) = fs::remove_dir_all(&foldersvn) {
             bail!("{}", crate::tr!(
                 "중앙 저장소로 옮겼지만 기존 저장소 폴더를 지우지 못했습니다. 프로젝트는 중앙 저장소를 씁니다. 사용 중인 프로그램을 닫고 직접 지우세요: {foldersvn:?} ({e})", "Moved to the central storage, but could not delete the old storage folder. The project uses the central storage. Close programs using it and delete it yourself: {foldersvn:?} ({e})"
@@ -1964,8 +1964,8 @@ impl Repo {
         Ok(project_id)
     }
 
-    /// 중앙 저장소에 새 프로젝트를 만든다. 레거시 `.foldersvn/` 와 공존하지 않는다는 가정.
-    /// 초기 스냅샷은 만들지 않는다 (호출자가 책임).
+    /// Creates a new project in central storage. Assumes no legacy `.foldersvn/` coexists.
+    /// No initial snapshot is created (the caller's responsibility).
     pub fn init_central(
         project_root: &Path,
         central_root: &Path,
@@ -2010,8 +2010,8 @@ impl Repo {
         Self::open(&root)
     }
 
-    /// 저장소를 새로 시작할 때 이어받을 설정. 기존 설정을 읽을 수 없으면 무엇을 제외해야 할지
-    /// 알 수 없으므로 확정 전 상태로 시작한다.
+    /// Settings carried over when starting a storage afresh. If the existing settings cannot be read, what to exclude
+    /// is unknown, so it starts in the unconfirmed state.
     pub fn carried_policy(project_root: &Path) -> BackupPolicy {
         match Self::open(project_root).and_then(|repo| repo.policy()) {
             Ok(policy) => BackupPolicy {
@@ -2026,8 +2026,8 @@ impl Repo {
         }
     }
 
-    /// 기존 저장소는 그대로 두고 `central_root` 에서 첫 스냅샷부터 새로 시작한다.
-    /// 링크는 첫 스냅샷이 저장된 뒤에 바꾸므로, 중간에 실패하면 기존 연결이 유지된다.
+    /// Leaves the existing storage as is and starts fresh in `central_root` from the first snapshot.
+    /// The link is switched after the first snapshot is saved, so on failure the existing link remains.
     pub fn restart_in_central(
         project_root: &Path,
         central_root: &Path,
@@ -2069,9 +2069,9 @@ impl Repo {
         result
     }
 
-    /// 재해 복구: 중앙 저장소의 project_id 를 dest_path 로 복원한다. dest_path 가
-    /// 없으면 생성한다. 기존 파일을 지우거나 덮어쓰지 않도록 빈 폴더에만 복원하고,
-    /// 모든 파일을 복원한 뒤에 `.foldersvn-link` 를 쓴다.
+    /// Disaster recovery: restores project_id from central storage into dest_path. dest_path is
+    /// created if missing. Restores only into an empty folder so no existing file is deleted or overwritten,
+    /// and writes `.foldersvn-link` after all files are restored.
     pub fn restore_from_central(
         central_root: &Path,
         project_id: &str,
@@ -2087,7 +2087,7 @@ impl Repo {
         let root = match archive.snapshots.latest()? {
             Some(latest) => {
                 let plan = archive.plan_assembly(latest.id)?;
-                // 등록된 다른 프로젝트와 보관소 안에는 조립하지 않는다.
+                // Do not assemble into another registered project or inside the storage.
                 let mut keep_out = crate::registry::Registry::load()?.projects;
                 keep_out.push(central_root.to_path_buf());
                 archive
@@ -2115,8 +2115,8 @@ fn changes_since(
     compare_states(latest, &current.files, Some(&current.folders), excluded)
 }
 
-/// `base` 이후 달라진 파일과 폴더. 제외 대상에 새로 추가된 항목과 산출물은 `base` 에 있더라도
-/// 삭제된 것으로 세지 않는다. 어느 한쪽이 폴더를 기록하지 않았으면 폴더는 비교하지 않는다.
+/// Files and folders changed since `base`. Newly excluded entries and generated outputs are not counted as
+/// deleted even if present in `base`. Folders are not compared if either side did not record them.
 pub(crate) fn compare_states(
     base: Option<&Snapshot>,
     files: &BTreeMap<String, String>,
@@ -2143,7 +2143,7 @@ pub(crate) fn compare_states(
     changes
 }
 
-/// 같은 저장소의 작업을 한 번에 하나씩 실행한다. 같은 스레드의 중첩 호출은 허용한다.
+/// Runs operations on the same storage one at a time. Nested calls on the same thread are allowed.
 pub(crate) fn with_storage_lock<T>(storage_root: &Path, work: impl FnOnce() -> T) -> T {
     struct Held;
     impl Drop for Held {
@@ -2152,7 +2152,7 @@ pub(crate) fn with_storage_lock<T>(storage_root: &Path, work: impl FnOnce() -> T
         }
     }
 
-    // 링크와 설정에 적힌 경로의 표기가 달라도 같은 잠금을 쓰게 한다.
+    // Use the same lock even if the link and the settings spell the path differently.
     let key = fs::canonicalize(storage_root).unwrap_or_else(|_| storage_root.to_path_buf());
     if HELD_LOCKS.with(|held| held.borrow().contains(&key)) {
         return work();
@@ -2170,8 +2170,8 @@ pub(crate) fn with_storage_lock<T>(storage_root: &Path, work: impl FnOnce() -> T
     work()
 }
 
-/// 다른 프로세스와 함께 쓰는 잠금 파일을 열고 잠근다. 닫으면 풀린다. 읽기 전용 매체처럼 잠금
-/// 파일을 쓸 수 없는 곳에서는 None 이며, 그때는 프로세스 안에서만 잠근다.
+/// Opens and locks the lock file shared with other processes; closing it releases the lock. None where the lock
+/// file cannot be written, such as read-only media; locking is then in-process only.
 fn lock_file(storage_root: &Path) -> Option<fs::File> {
     fs::OpenOptions::new()
         .create(true)
@@ -2182,12 +2182,12 @@ fn lock_file(storage_root: &Path) -> Option<fs::File> {
         .filter(|file| file.lock().is_ok())
 }
 
-/// 백업 데이터가 손상됐거나 없는 파일을 찾는다. `files` 는 (경로, 해시) 목록이다.
+/// Finds files whose backup data is damaged or missing. `files` is a list of (path, hash).
 pub(crate) fn find_damaged(objects: &ObjectStore, files: &[(&str, &str)]) -> Vec<String> {
     find_damaged_with(objects, files, &mut BTreeMap::new())
 }
 
-/// `find_damaged` 와 같고, 검사한 결과를 `checked` 에 남긴다. 이미 있는 해시는 다시 읽지 않는다.
+/// Same as `find_damaged`, recording results in `checked`. Hashes already present are not reread.
 fn find_damaged_with(
     objects: &ObjectStore,
     files: &[(&str, &str)],
@@ -2201,7 +2201,7 @@ fn find_damaged_with(
     progress::report(Phase::Verify, &amount, "");
     for (rel, hash) in files {
         progress::report(Phase::Verify, &amount, rel);
-        // 같은 데이터를 여러 파일이 함께 쓰면 한 번만 검사한다.
+        // Data shared by several files is checked only once.
         let valid = *checked
             .entry(hash.to_string())
             .or_insert_with(|| match objects.verify(hash) {
@@ -2233,13 +2233,13 @@ pub(crate) fn list_files(files: &[String]) -> String {
     text
 }
 
-/// 스냅샷에 기록된 상대 경로가 `base` 밖을 가리키지 않는지 확인하고 전체 경로를 만든다.
-/// 중간 폴더나 대상이 링크(정션 포함)이면 실제로는 `base` 밖이 바뀔 수 있으므로 거부한다.
+/// Checks that a relative path recorded in a snapshot does not point outside `base` and builds the full path.
+/// Rejects intermediate folders or targets that are links (including junctions), since they could change things outside `base`.
 pub(crate) fn checked_target(base: &Path, rel: &str) -> Result<PathBuf> {
     let parts = Path::new(rel)
         .components()
         .map(|part| match part {
-            // `:` 는 윈도우에서 파일의 대체 데이터 스트림을 가리킨다.
+            // On Windows `:` denotes an alternate data stream of a file.
             Component::Normal(name) if !name.to_string_lossy().contains(':') => Ok(name),
             _ => Err(anyhow!("{}", crate::tr!("허용되지 않는 경로입니다: {rel:?}", "Path not allowed: {rel:?}"))),
         })
@@ -2263,14 +2263,14 @@ pub(crate) fn checked_target(base: &Path, rel: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `dest` 와 같은 폴더의 임시 파일 경로.
+/// Temp file path in the same folder as `dest`.
 pub(crate) fn temp_path(dest: &Path) -> PathBuf {
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     let n = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     dest.with_file_name(format!(".{name}.{}-{n}{TEMP_SUFFIX}", std::process::id()))
 }
 
-/// `base` 아래의 폴더만 만든다. `base` 가 없으면 만들지 않고 실패한다.
+/// Creates folders only under `base`. Fails without creating anything if `base` is missing.
 fn create_dirs_below(base: &Path, dir: &Path) -> Result<()> {
     let mut path = base.to_path_buf();
     for part in dir.strip_prefix(base).context("strip_prefix")?.components() {
@@ -2300,13 +2300,13 @@ pub(crate) fn is_storage_full(error: &anyhow::Error) -> bool {
         .any(|e| matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded))
 }
 
-/// `latest/` 에 실제로 있는 파일 목록을 만든다. 빈 폴더는 새 파일의 이름과 겹칠 수 있어 지운다.
+/// Builds the list of files actually in `latest/`. Empty folders may clash with new file names, so they are deleted.
 fn list_mirror_files(latest_dir: &Path) -> Result<BTreeSet<String>> {
     let mut files = BTreeSet::new();
     for entry in WalkDir::new(latest_dir).min_depth(1).contents_first(true) {
         let entry = entry?;
         if entry.file_type().is_dir() {
-            // 비어 있지 않은 폴더는 지워지지 않는다.
+            // Non-empty folders are not deleted.
             let _ = fs::remove_dir(entry.path());
         } else if entry.file_type().is_file() {
             let rel = entry.path().strip_prefix(latest_dir)?;
@@ -2316,8 +2316,8 @@ fn list_mirror_files(latest_dir: &Path) -> Result<BTreeSet<String>> {
     Ok(files)
 }
 
-/// 과거 aisvn 이름의 흔적(`.aisvn/`, `.aisvn-link`)이 남아있으면 새 이름으로 1회 자동 rename.
-/// 이미 새 이름 파일이 있거나 rename 실패 시 조용히 넘김 — 사용자 데이터 유실 방지가 우선.
+/// Renames leftovers of the old aisvn name (`.aisvn/`, `.aisvn-link`) to the new name once, automatically.
+/// If the new name already exists or the rename fails, it is skipped silently; avoiding data loss comes first.
 fn migrate_legacy_names(root: &Path) {
     let legacy_dir = root.join(".aisvn");
     let new_dir = root.join(FOLDERSVN_DIR);
@@ -2331,9 +2331,9 @@ fn migrate_legacy_names(root: &Path) {
     }
 }
 
-/// 디렉터리 재귀 복사. `fs::rename` 이 볼륨 경계를 넘어 실패한 경우 쓴다. 복사한 파일마다 크기와
-/// 해시를 원본과 비교하고, 파일과 폴더를 디스크에 기록한 뒤 반환한다. 파일도 폴더도 아닌 항목
-/// (링크 등)은 옮기면 잃을 수 있으므로 실패한다. `skip` 은 `src` 바로 아래에서 복사하지 않을 이름이다.
+/// Recursive directory copy, used when `fs::rename` fails across volumes. Compares each copied file's size and
+/// hash with the original and flushes files and folders to disk before returning. Entries that are neither files
+/// nor folders (links, etc.) could be lost in a move, so this fails. `skip` names entries directly under `src` not to copy.
 fn copy_dir_verified(src: &Path, dst: &Path, skip: &[&str]) -> Result<()> {
     fs::create_dir(dst).with_context(|| format!("mkdir {dst:?}"))?;
     for entry in fs::read_dir(src).with_context(|| format!("read_dir {src:?}"))? {
@@ -2356,7 +2356,7 @@ fn copy_dir_verified(src: &Path, dst: &Path, skip: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// 파일을 새로 만들어 복사하고 디스크에 기록한 뒤, 다시 읽어 크기와 해시를 원본과 비교한다.
+/// Creates and copies a new file, flushes it to disk, then rereads it and compares size and hash with the original.
 fn copy_file_verified(src: &Path, dst: &Path) -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
@@ -2388,12 +2388,12 @@ fn copy_file_verified(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 폴더의 항목 변경을 디스크에 기록한다. 지원하지 않는 파일 시스템에서는 건너뛴다.
+/// Flushes a folder's entry changes to disk. Skipped on file systems that do not support it.
 fn sync_dir(dir: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // 폴더를 열려면 백업 의미 체계 플래그가 필요하다.
+        // Opening a folder requires the backup semantics flag.
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         if let Ok(file) = fs::OpenOptions::new()
             .write(true)
@@ -2409,22 +2409,22 @@ fn sync_dir(dir: &Path) {
     }
 }
 
-/// `from` 의 상위 폴더 중 비어 있고 `keep` 에 없는 것을 아래에서부터 지운다.
+/// Deletes empty parent folders of `from` that are not in `keep`, bottom up.
 fn remove_empty_parent_dirs(root: &Path, from: &Path, keep: &BTreeSet<String>) {
     for dir in from.ancestors().skip(1) {
         let Ok(rel) = dir.strip_prefix(root) else {
             break;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        // 비어 있지 않은 폴더는 지워지지 않는다.
+        // Non-empty folders are not deleted.
         if rel.is_empty() || keep.contains(&rel) || fs::remove_dir(dir).is_err() {
             break;
         }
     }
 }
 
-/// 복원할 때 건드리지 않는 경로: 지금 제외 목록이나 회차를 저장할 때의 제외 목록 중 하나라도
-/// 제외하면 제외한다.
+/// Paths left untouched by restore: excluded if either the current exclude list or the one in effect when the
+/// snapshot was saved excludes them.
 struct RestoreExclusions(PathFilter, PathFilter);
 
 impl RestoreExclusions {

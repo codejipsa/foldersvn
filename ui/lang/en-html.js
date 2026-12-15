@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-// 2026-12-08: index.html 정적 문구의 영어 사전. 키는 텍스트 노드 하나의 앞뒤 공백을 뺀 전체 문구.
+// 2026-12-08: English dictionary for static text in index.html. Keys are the full text of one text node, trimmed.
 window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "프로젝트": "Projects",
   "+ 추가": "+ Add",

@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 자동 실행 설정 테스트. 실제 자동 실행 키 대신 HKCU 아래의 임시 키를 사용한다.
+//! Autostart setting tests. Uses a temporary key under HKCU instead of the real autostart key.
 #![cfg(windows)]
 
 use std::path::Path;
@@ -48,7 +48,7 @@ fn default_is_off_and_toggle_is_idempotent() {
         value,
         r#""C:\Program Files\FolderSVN\foldersvn-gui.exe" --hidden"#
     );
-    // 다른 위치의 실행 파일이 등록되어 있으면 켜진 것으로 보지 않는다.
+    // An executable registered from another location does not count as enabled.
     assert!(!autostart.is_enabled(Path::new(r"D:\other.exe")).unwrap());
 
     autostart.set_enabled(exe, false).unwrap();

@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 최초 확정과 백업 제외 테스트. 임시 폴더만 사용한다.
+//! Tests for initial confirmation and backup excludes. Uses only temporary folders.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -67,7 +67,7 @@ fn blob(repo: &Repo, text: &str) -> PathBuf {
 const BIG: &str = "big backup archive";
 const SHARED: &str = "shared content";
 
-/// 확정 전 프로젝트. `_backup` 에는 혼자 쓰는 데이터와 `keep.txt` 와 함께 쓰는 데이터가 있다.
+/// Project before confirmation. `_backup` holds data used only by it and data shared with `keep.txt`.
 fn awaiting_project(root: &Path) -> Repo {
     write(root, "src/main.txt", "main v1");
     write(root, "keep.txt", SHARED);
@@ -93,12 +93,12 @@ fn auto_snapshot_starts_only_after_confirmation() {
     let repo = awaiting_project(&w.0);
     write(&w.0, "src/main.txt", "main v2");
     assert_eq!(repo.create_auto_snapshot("auto").unwrap(), None);
-    // 앱을 다시 켠 것과 같은 상태.
+    // Same state as restarting the app.
     let reopened = Repo::open(&w.0).unwrap();
     assert_eq!(reopened.create_auto_snapshot("auto").unwrap(), None);
     assert_eq!(repo.snapshots.list().unwrap(), vec![1]);
 
-    // 확정 전에 열어둔 `Repo` 에도 바로 반영되어야 한다.
+    // Must also take effect immediately in a `Repo` opened before confirmation.
     confirm(&Repo::open(&w.0).unwrap(), &[]);
     assert_eq!(repo.create_auto_snapshot("auto").unwrap(), Some(2));
     assert!(repo.plan_baseline(&[]).is_err());
@@ -150,9 +150,9 @@ fn confirmation_frees_only_unused_data_and_keeps_originals() {
     let plan = repo.plan_baseline(&paths(&["_backup"])).unwrap();
     assert_eq!((plan.kept_files, plan.removed_files), (3, 2));
     assert!(plan.missing_originals.is_empty());
-    // 백업 데이터는 혼자 쓰던 것만, `latest` 복사본은 둘 다 지운다.
+    // Backup data: only what it alone used. `latest` copies: both are deleted.
     assert_eq!(plan.freed_bytes as usize, BIG.len() * 2 + SHARED.len());
-    // 계산만으로는 아무것도 바뀌지 않는다.
+    // Computing alone changes nothing.
     assert!(blob(&repo, BIG).exists());
     assert_eq!(repo.snapshots.load(1).unwrap().files.len(), 5);
     assert!(repo.policy().unwrap().awaiting_baseline);
@@ -175,7 +175,7 @@ fn confirmation_frees_only_unused_data_and_keeps_originals() {
         repo.objects.verify(hash).unwrap();
     }
 
-    // 제외한 파일이 바뀌어도 2차에 들어가지 않는다.
+    // Changes to an excluded file do not go into snapshot 2.
     write(&w.0, "_backup/new.zip", "new archive");
     assert_eq!(repo.pending_change_count().unwrap(), 0);
     assert_eq!(repo.create_auto_snapshot("auto").unwrap(), None);
@@ -191,7 +191,7 @@ fn confirmation_frees_only_unused_data_and_keeps_originals() {
 fn rollback_never_touches_excluded_files() {
     let w = Workdir::new("rollback");
     let repo = awaiting_project(&w.0);
-    confirm(&repo, &["_BACKUP"]); // 윈도우처럼 대소문자를 구분하지 않는다.
+    confirm(&repo, &["_BACKUP"]); // Case-insensitive, as on Windows.
     write(&w.0, "_backup/big.zip", "changed archive");
     write(&w.0, "_backup/new.zip", "new archive");
     write(&w.0, "src/main.txt", "main v2");
@@ -210,7 +210,7 @@ fn rollback_never_touches_excluded_files() {
     assert_eq!(read(&w.0, "_backup/new.zip"), "new archive");
 }
 
-/// 확정 후 제외를 바꿔도, 예전 스냅샷에 있거나 없다는 이유로 원본이 바뀌면 안 된다.
+/// After confirmation, changing excludes must not alter originals because they exist or not in old snapshots.
 #[test]
 fn changing_exclusions_after_confirmation_is_safe() {
     let w = Workdir::new("change");
@@ -218,7 +218,7 @@ fn changing_exclusions_after_confirmation_is_safe() {
     assert!(repo.set_excluded(&paths(&["_backup"])).is_err());
     confirm(&repo, &["_backup"]);
 
-    // 제외를 풀면 다음 스냅샷부터 저장하고, 그 전 회차로 롤백해도 지우지 않는다.
+    // Un-excluding saves from the next snapshot on, and a rollback to an earlier snapshot does not delete it.
     repo.set_excluded(&[]).unwrap();
     let id = repo.create_auto_snapshot("included").unwrap().unwrap();
     let snap = repo.snapshots.load(id).unwrap();
@@ -227,7 +227,7 @@ fn changing_exclusions_after_confirmation_is_safe() {
     repo.rollback_with_autosave(1).unwrap();
     assert_eq!(read(&w.0, "_backup/big.zip"), BIG);
 
-    // 새로 제외하면 백업 데이터는 남기고, 예전 내용으로 덮어쓰지 않는다.
+    // Newly excluding keeps backup data and does not overwrite with old content.
     repo.set_excluded(&paths(&["keep.txt"])).unwrap();
     write(&w.0, "keep.txt", "current");
     assert_eq!(repo.create_auto_snapshot("none").unwrap(), None);
@@ -236,11 +236,11 @@ fn changing_exclusions_after_confirmation_is_safe() {
     assert!(blob(&repo, SHARED).exists());
 }
 
-/// 데이터를 지우기 전에 파일을 확인했던 `Repo` 가 없는 데이터를 참조하면 안 된다.
+/// A `Repo` that checked files before data deletion must not reference the deleted data.
 #[test]
 fn cached_repo_saves_removed_data_again() {
     let w = Workdir::new("cache");
-    let cached = awaiting_project(&w.0); // 첫 스냅샷을 만들면서 해시 캐시가 채워진다.
+    let cached = awaiting_project(&w.0); // Creating the first snapshot fills the hash cache.
     let other = Repo::open(&w.0).unwrap();
     confirm(&other, &["_backup"]);
     other.set_excluded(&[]).unwrap();
@@ -270,7 +270,7 @@ fn missing_originals_need_separate_consent() {
     assert!(!blob(&repo, BIG).exists());
 }
 
-/// 확인한 뒤 원본이 사라졌다면, 동의 여부와 관계없이 다시 확인받아야 한다.
+/// If the original disappeared after the check, confirmation is required again regardless of prior consent.
 #[test]
 fn outdated_approval_changes_nothing() {
     let w = Workdir::new("outdated");
@@ -296,7 +296,7 @@ fn damaged_remaining_data_blocks_cleanup() {
     assert!(repo.policy().unwrap().awaiting_baseline);
 }
 
-/// 2차 이후의 스냅샷이나 정체를 알 수 없는 파일이 있으면 데이터를 지우지 않는다.
+/// Data is not deleted if snapshot 2 or later or an unidentified file exists.
 #[test]
 fn cleanup_runs_only_when_first_snapshot_is_alone() {
     for case in ["second", "orphan-bak"] {
@@ -304,7 +304,7 @@ fn cleanup_runs_only_when_first_snapshot_is_alone() {
         let repo = awaiting_project(&w.0);
         if case == "second" {
             write(&w.0, "src/main.txt", "main v2");
-            repo.rollback_with_autosave(1).unwrap(); // 복원 전 자동 저장으로 2차가 생긴다.
+            repo.rollback_with_autosave(1).unwrap(); // The automatic save before restore creates snapshot 2.
             assert_eq!(repo.snapshots.list().unwrap(), vec![1, 2]);
         } else {
             let dir = repo.storage_root().join("snapshots");
@@ -393,7 +393,7 @@ fn fresh_start_keeps_exclusions_and_disaster_restore_includes_saved_files() {
     repo.create_snapshot("first").unwrap();
     repo.set_excluded(&paths(&["data"])).unwrap();
 
-    // 제외하기 전에 저장된 파일은 재난 복구 때 되살린다.
+    // Files saved before being excluded are recovered in disaster recovery.
     let id = ProjectLink::load(&project).unwrap().unwrap().project_id;
     let dest = w.dir("dest");
     Repo::restore_from_central(&old, &id, &dest).unwrap();
@@ -409,7 +409,7 @@ fn fresh_start_keeps_exclusions_and_disaster_restore_includes_saved_files() {
     );
     assert_eq!(read(&project, "data/big.bin"), BIG);
 
-    // 기존 설정을 읽을 수 없으면 확정 전으로 시작한다.
+    // If the existing settings cannot be read, start as unconfirmed.
     drop(fresh);
     fs::remove_dir_all(&new).unwrap();
     let newer = w.dir("newer");
@@ -417,7 +417,7 @@ fn fresh_start_keeps_exclusions_and_disaster_restore_includes_saved_files() {
     assert!(fresh.policy().unwrap().awaiting_baseline);
 }
 
-/// 제외한 폴더 안의 예외: 가장 깊은 규칙을 따르고, 결과가 같은 항목은 정리한다.
+/// Exceptions inside an excluded folder: the deepest rule wins, and entries with the same result are cleaned up.
 #[test]
 fn exceptions_inside_excluded_folders() {
     use foldersvn::policy::PathFilter;
@@ -427,7 +427,7 @@ fn exceptions_inside_excluded_folders() {
     assert!(filter.matches("_backup/new/x.txt"));
     assert!(!filter.matches("_BACKUP/Keys/k.pem"));
     assert!(filter.matches("_backup/keys/old/k.pem"));
-    // 예외가 들어 있는 폴더는 열어야 하므로 폴더 자체는 제외하지 않는다.
+    // A folder containing exceptions must be opened, so the folder itself is not excluded.
     assert!(!filter.matches("_backup"));
     assert!(!filter.matches("_backup/keys"));
     assert!(!filter.matches("src/main.txt"));
@@ -441,7 +441,7 @@ fn exceptions_inside_excluded_folders() {
     }
 }
 
-/// 예외만 백업하고, 제외한 폴더에 새로 생긴 항목은 계속 빼며, 롤백도 같은 범위만 바꾼다.
+/// Only exceptions are backed up, new items in excluded folders stay excluded, and rollback changes only the same scope.
 #[test]
 fn exception_is_backed_up_and_rolled_back() {
     let w = Workdir::new("exception");

@@ -1,11 +1,11 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 중앙 저장소 시나리오 테스트.
+//! Central storage scenario tests.
 //!
-//! 주의: `CentralConfig::load/save` 는 실제 사용자의 `%APPDATA%\foldersvn\config.json`
-//! 을 건드리므로 여기선 테스트하지 않는다. 테스트에서는 `central_root` 를 임시 폴더로
-//! 직접 넘겨 하위 API 만 검증한다.
+//! Note: `CentralConfig::load/save` touches the real `%APPDATA%\foldersvn\config.json`,
+//! so it is not tested here. Tests pass a temporary folder as `central_root`
+//! directly and exercise only the lower-level APIs.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use foldersvn::central::{
 };
 use foldersvn::repo::Repo;
 
-/// 임시 테스트 작업 폴더. drop 시 자동 정리. 내부 카운터로 유일 이름 보장.
+/// Temporary test working folder. Cleaned up on drop. An internal counter keeps names unique.
 struct Workdir(PathBuf);
 
 impl Workdir {
@@ -52,7 +52,7 @@ fn read(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 
-/// 레거시 `.foldersvn/` 에서 중앙 저장소로 이전 후에도 히스토리와 롤백이 그대로 작동해야 함.
+/// History and rollback must keep working after migrating from legacy `.foldersvn/` to central storage.
 #[test]
 fn migrate_legacy_to_central_preserves_history() {
     let project_wd = Workdir::new("proj");
@@ -60,7 +60,7 @@ fn migrate_legacy_to_central_preserves_history() {
     let project_root = project_wd.path().to_path_buf();
     let central_root = central_wd.path().to_path_buf();
 
-    // 레거시 모드로 초기화 + 스냅샷 2장
+    // Initialize in legacy mode + 2 snapshots
     write(&project_root, "a.txt", "A v1\n");
     write(&project_root, "b.txt", "B v1\n");
     let repo = Repo::init(&project_root).expect("init");
@@ -72,12 +72,12 @@ fn migrate_legacy_to_central_preserves_history() {
     assert_eq!(s2, 2);
     drop(repo);
 
-    // 중앙 저장소로 이전
+    // Migrate to central storage
     let pid = Repo::migrate_to_central(&project_root, &central_root, "my project")
         .expect("migrate");
     assert!(!pid.is_empty());
 
-    // `.foldersvn-link` 는 생기고, `.foldersvn/` 은 사라져야 함
+    // `.foldersvn-link` must exist and `.foldersvn/` must be gone
     assert!(
         ProjectLink::path_in(&project_root).exists(),
         ".foldersvn-link 생성 안 됨"
@@ -87,28 +87,28 @@ fn migrate_legacy_to_central_preserves_history() {
         ".foldersvn/ 가 그대로 남아 있음"
     );
 
-    // 중앙 저장소 하위에 project_id 폴더가 생겨야 함
+    // A project_id folder must exist under central storage
     let storage = project_dir(&central_root, &pid);
     assert!(storage.join("snapshots").exists());
     assert!(storage.join("objects").exists());
     assert!(storage.join("config.json").exists());
     assert!(storage.join("meta.json").exists());
 
-    // 다시 열고 스냅샷 리스트 확인
+    // Reopen and check the snapshot list
     let repo = Repo::open(&project_root).expect("open after migrate");
     let ids = repo.snapshots.list().expect("list");
     assert_eq!(ids, vec![1, 2], "스냅샷 2장 모두 보존되어야 함");
 
-    // 파일 내용은 그대로 (이전 과정에서 작업 트리는 건드리면 안 됨)
+    // File contents unchanged (migration must not touch the working tree)
     assert_eq!(read(&project_root, "a.txt"), "A v2\n");
     assert_eq!(read(&project_root, "b.txt"), "B v1\n");
 
-    // 스냅샷 #1 로 롤백 → 파일이 v1 상태로 돌아가야 함
+    // Roll back to snapshot #1: the file must return to v1
     repo.rollback_with_autosave(1).expect("rollback1");
     assert_eq!(read(&project_root, "a.txt"), "A v1\n");
     assert_eq!(read(&project_root, "b.txt"), "B v1\n");
 
-    // undo 가능하고 undo 하면 롤백 직전 상태(= v2) 로 돌아감
+    // undo is available and returns to the state right before the rollback (= v2)
     let status = repo.restore_status().expect("status");
     assert!(status.can_undo, "롤백 직후 undo 가능해야 함");
     let undo = repo.undo_restore().expect("undo").expect("undo some");
@@ -116,7 +116,7 @@ fn migrate_legacy_to_central_preserves_history() {
     assert_eq!(read(&project_root, "a.txt"), "A v2\n");
 }
 
-/// 중앙 모드로 신규 프로젝트를 만들면 `.foldersvn-link` 가 생기고 open/snap 이 동작.
+/// A new project in central mode creates `.foldersvn-link`, and open/snap work.
 #[test]
 fn init_central_creates_fresh_project() {
     let project_wd = Workdir::new("fresh");
@@ -137,11 +137,11 @@ fn init_central_creates_fresh_project() {
         "init_central 은 .foldersvn/ 를 만들지 말아야 함"
     );
 
-    // 첫 스냅샷
+    // First snapshot
     let id = repo.create_snapshot("first").expect("first snap");
     assert_eq!(id, 1);
 
-    // 다시 열어서 확인
+    // Reopen and check
     drop(repo);
     let repo = Repo::open(&project_root).expect("reopen");
     let latest = repo
@@ -151,7 +151,7 @@ fn init_central_creates_fresh_project() {
         .expect("has latest");
     assert_eq!(latest.id, 1);
     assert_eq!(latest.note, "first");
-    // storage_root 는 중앙 저장소 쪽을 가리켜야 함
+    // storage_root must point into central storage
     assert!(
         repo.storage_root().starts_with(&central_root),
         "storage_root 가 중앙 저장소를 가리켜야 함: {:?}",
@@ -159,21 +159,21 @@ fn init_central_creates_fresh_project() {
     );
 }
 
-/// `scan_central_projects` 는 중앙 저장소에 올라온 모든 프로젝트를 반환.
+/// `scan_central_projects` returns every project in central storage.
 #[test]
 fn scan_central_projects_lists_both() {
     let central_wd = Workdir::new("hub-scan");
     let central_root = central_wd.path().to_path_buf();
     ensure_central_initialized(&central_root).expect("init hub");
 
-    // 1) 하나는 레거시 → 이전
+    // 1) One legacy project, migrated
     let p1 = Workdir::new("p1");
     write(p1.path(), "a.txt", "A\n");
     let _ = Repo::init(p1.path()).expect("init p1");
     let pid1 =
         Repo::migrate_to_central(p1.path(), &central_root, "proj one").expect("migrate p1");
 
-    // 2) 하나는 새 중앙 프로젝트
+    // 2) One new central project
     let p2 = Workdir::new("p2");
     write(p2.path(), "b.txt", "B\n");
     let _ = Repo::init_central(p2.path(), &central_root, "proj two").expect("init p2");
@@ -191,7 +191,7 @@ fn scan_central_projects_lists_both() {
     assert!(names.contains(&"proj two"));
 }
 
-/// 재해 복구: 프로젝트 폴더를 통째로 날려도 중앙 저장소만 있으면 새 폴더로 복원 가능.
+/// Disaster recovery: even if the project folder is wiped, central storage alone restores it into a new folder.
 #[test]
 fn restore_from_central_rebuilds_working_copy() {
     let project_wd = Workdir::new("doomed");
@@ -199,7 +199,7 @@ fn restore_from_central_rebuilds_working_copy() {
     let project_root = project_wd.path().to_path_buf();
     let central_root = central_wd.path().to_path_buf();
 
-    // 중앙 모드로 시작하고 스냅샷 2장 쌓기
+    // Start in central mode and take 2 snapshots
     write(&project_root, "keep.txt", "KEEP v1\n");
     write(&project_root, "dropme.txt", "DROP v1\n");
     let repo =
@@ -218,22 +218,22 @@ fn restore_from_central_rebuilds_working_copy() {
 
     drop(repo);
 
-    // 재해: 프로젝트 폴더를 통째로 삭제 (Workdir drop 이 아니라 지금 직접)
+    // Disaster: delete the whole project folder (directly, not via Workdir drop)
     fs::remove_dir_all(&project_root).expect("simulate disaster");
     assert!(!project_root.exists());
 
-    // 완전히 새로운 경로로 복원
+    // Restore to an entirely new path
     let restore_wd = Workdir::new("restored");
     let dest = restore_wd.path().to_path_buf();
 
     let repo = Repo::restore_from_central(&central_root, &pid, &dest).expect("restore");
 
-    // 최신 스냅샷(v2) 상태가 복원됐는지
+    // Check the latest snapshot (v2) was restored
     assert_eq!(read(&dest, "keep.txt"), "KEEP v2\n");
     assert_eq!(read(&dest, "newfile.txt"), "NEW\n");
     assert!(!dest.join("dropme.txt").exists(), "v2 에서 삭제된 파일");
 
-    // `.foldersvn-link` 도 생겼어야 함 + 다시 open 가능
+    // `.foldersvn-link` must also exist, and open must work again
     assert!(ProjectLink::path_in(&dest).exists());
     let ids = repo.snapshots.list().expect("list");
     assert_eq!(ids, vec![1, 2], "두 스냅샷 모두 접근 가능해야 함");
@@ -243,7 +243,7 @@ fn restore_from_central_rebuilds_working_copy() {
     assert_eq!(repo2.snapshots.list().expect("list2"), vec![1, 2]);
 }
 
-/// 2026-12-10: 숨김·시스템 속성이 걸린 연결 파일도 다시 쓰고 지울 수 있어야 한다.
+/// 2026-12-10: A link file with hidden and system attributes must still be rewritable and deletable.
 #[cfg(windows)]
 #[test]
 fn hidden_link_can_be_rewritten_and_removed() {
@@ -267,7 +267,7 @@ fn hidden_link_can_be_rewritten_and_removed() {
     fs::remove_file(&path).expect("숨긴 파일 지우기");
 }
 
-/// 2026-12-10: 속성 없이 남아 있던 연결 파일은 열 때 숨긴다.
+/// 2026-12-10: A link file left without attributes is hidden on open.
 #[cfg(windows)]
 #[test]
 fn existing_link_is_hidden_on_open() {
@@ -284,7 +284,7 @@ fn existing_link_is_hidden_on_open() {
     assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x6, 0x6);
 }
 
-/// 2026-12-10: 연결 파일이 없어진 등록 폴더는 원본 경로가 같은 이력 하나에 다시 연결한다.
+/// 2026-12-10: A registered folder whose link file is gone is relinked to the single history with the same original path.
 #[test]
 fn lost_link_is_found_by_source_path() {
     use foldersvn::central::find_lost_link;
@@ -311,7 +311,7 @@ fn lost_link_is_found_by_source_path() {
     assert_eq!(repo.snapshots.list().unwrap(), vec![1]);
     drop(repo);
 
-    // 다른 등록 폴더가 같은 이력을 쓰고 있으면 고르지 않는다.
+    // A history used by another registered folder is not selected.
     fs::remove_file(ProjectLink::path_in(&root)).unwrap();
     ProjectLink { project_id: original.project_id.clone(), central_root: central.clone() }
         .save(&other)
@@ -319,7 +319,7 @@ fn lost_link_is_found_by_source_path() {
     assert!(find_lost_link(&root, &central, &registered).unwrap().is_none());
 }
 
-/// 2026-12-10: 원본 경로가 같은 이력이 둘이면 자동으로 고르지 않는다.
+/// 2026-12-10: Two histories with the same original path are not selected automatically.
 #[test]
 fn lost_link_with_two_candidates_is_not_guessed() {
     use foldersvn::central::find_lost_link;
@@ -335,7 +335,7 @@ fn lost_link_with_two_candidates_is_not_guessed() {
     assert!(find_lost_link(&root, &central, &[root.clone()]).unwrap().is_none());
 }
 
-/// 2026-12-10: 다시 등록할 때 고를 수 있는 이력은 원본 경로가 같고 다른 등록 폴더가 쓰지 않는 것만이다.
+/// 2026-12-10: Histories selectable on re-registration have the same original path and are unused by other registered folders.
 #[test]
 fn previous_histories_lists_only_free_matches() {
     use foldersvn::central::previous_histories;
@@ -358,7 +358,7 @@ fn previous_histories_lists_only_free_matches() {
     assert_eq!(found.len(), 2, "같은 경로의 이력 둘");
     assert!(found.iter().all(|m| m.display_name != "other"));
 
-    // 다른 등록 폴더가 쓰는 이력은 빠진다.
+    // Histories used by other registered folders are left out.
     ProjectLink { project_id: first.project_id.clone(), central_root: central.clone() }
         .save(&other)
         .unwrap();

@@ -1,8 +1,8 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 정전이나 강제 종료로 중간에 멈춘 작업을 이어서 하는 테스트. 멈춘 순간의 디스크 상태를 직접
-//! 만들어 확인한다. 임시 폴더만 사용한다.
+//! Tests for resuming work interrupted by power loss or forced termination. The on-disk state at the
+//! moment of interruption is built directly. Uses temporary folders only.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -44,7 +44,7 @@ fn write(root: &Path, rel: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// 파일과 폴더(빈 내용). 저장소는 뺀다.
+/// Files and folders (empty content). The storage folder is skipped.
 fn tree(root: &Path) -> Tree {
     let mut out = BTreeMap::new();
     for entry in walkdir::WalkDir::new(root).min_depth(1) {
@@ -72,7 +72,7 @@ fn objects(repo: &Repo) -> BTreeMap<String, std::time::SystemTime> {
         .collect()
 }
 
-/// #1: 파일 30개, #2: 그중 절반을 바꾸고 하나를 지우고 하나를 추가한다.
+/// #1: 30 files; #2: half of them changed, one deleted and one added.
 fn two_snapshots(root: &Path) -> (Repo, Tree, Tree) {
     for n in 0..30 {
         write(root, &format!("dir{}/f{n}.txt", n % 3), &format!("v1 {n}"));
@@ -89,7 +89,7 @@ fn two_snapshots(root: &Path) -> (Repo, Tree, Tree) {
     (repo, first, tree(root))
 }
 
-/// 롤백이 #1 로 가는 도중에 멈춘 상태를 만든다. 진행 기록과 반쯤 바뀐 파일, 임시 파일이 남는다.
+/// Builds a rollback to #1 interrupted midway: a progress record, half-changed files and temporary files remain.
 fn interrupted_rollback(root: &Path, repo: &Repo, kind: RestoreKind) {
     PendingRestore {
         kind,
@@ -113,7 +113,7 @@ fn snapshot_reuses_data_saved_before_interruption() {
         write(&root, &format!("f{n}.txt"), &format!("content {n}"));
     }
     let repo = Repo::init(&root).unwrap();
-    // 회차 목록을 저장하기 전에 멈춰, 조각 절반과 쓰다 만 임시 파일만 남은 상태.
+    // Interrupted before saving the snapshot list: only half the chunks and a partly written temporary file remain.
     for n in 0..20 {
         repo.objects.save(format!("content {n}").as_bytes()).unwrap();
     }
@@ -125,18 +125,18 @@ fn snapshot_reuses_data_saved_before_interruption() {
 
     assert_eq!(Repo::open(&root).unwrap().create_snapshot("1").unwrap(), 1);
     let after = objects(&repo);
-    // 이미 저장한 조각은 다시 쓰지 않는다.
+    // Chunks already stored are not written again.
     for (name, time) in &before {
         assert_eq!(after.get(name), Some(time), "{name}");
     }
-    // 새로 저장한 조각 20개와, 지우기 전의 임시 파일 1개.
+    // 20 newly stored chunks and 1 temporary file not yet deleted.
     assert_eq!(after.len() - before.len(), 20 + 1);
     let store = Archive::open(repo.storage_root()).unwrap();
     let dest = w.0.join("dest");
     store.assemble(&store.plan_assembly(1).unwrap(), &dest, false, &[]).unwrap();
     assert_eq!(tree(&dest), tree(&root));
 
-    // 쓰다 만 임시 파일은 정리할 때 지운다.
+    // Partly written temporary files are removed during cleanup.
     let plan = repo.plan_delete(&[]).unwrap();
     assert_eq!(plan.freed_bytes, 7);
     repo.delete_snapshots(&plan, false).unwrap();
@@ -152,7 +152,7 @@ fn interrupted_rollback_can_be_finished() {
 
     let status = repo.restore_status().unwrap();
     assert!(status.pending.is_some() && !status.can_undo && !status.can_redo);
-    // 멈춘 롤백을 해결하기 전에는 다른 롤백과 삭제를 하지 않는다.
+    // Until the interrupted rollback is resolved, no other rollback or deletion runs.
     assert!(repo.rollback_with_autosave(2).is_err());
     assert!(repo.plan_delete(&[1]).is_err());
 
@@ -161,7 +161,7 @@ fn interrupted_rollback_can_be_finished() {
     assert_eq!(tree(&root), first);
     let status = repo.restore_status().unwrap();
     assert!(status.pending.is_none() && status.can_undo);
-    // 되돌리면 멈추기 전이 아니라 처음 롤백하기 직전 상태로 돌아간다.
+    // Undo returns to the state right before the original rollback, not the point of interruption.
     repo.undo_restore().unwrap().unwrap();
     assert_eq!(tree(&root), second);
     assert!(repo.resume_restore().unwrap().is_none());
@@ -188,7 +188,7 @@ fn interrupted_undo_keeps_history_consistent() {
     let root = w.dir("project");
     let (repo, first, second) = two_snapshots(&root);
     repo.rollback_with_autosave(1).unwrap();
-    // 되돌리기가 #2 로 가는 도중에 멈춘 상태.
+    // Undo interrupted midway to #2.
     PendingRestore {
         kind: RestoreKind::Undo,
         target_id: 2,
@@ -208,7 +208,7 @@ fn interrupted_undo_keeps_history_consistent() {
     assert_eq!(tree(&root), first);
 }
 
-/// 사용 중인 파일 때문에 일부만 되돌렸으면, 원인을 해결한 뒤 이어서 할 수 있다.
+/// If a file in use left a partial rollback, it can be resumed after fixing the cause.
 #[cfg(windows)]
 #[test]
 fn partly_failed_rollback_is_resumable() {
@@ -216,7 +216,7 @@ fn partly_failed_rollback_is_resumable() {
     let w = Workdir::new("partial");
     let root = w.dir("project");
     let (repo, first, _) = two_snapshots(&root);
-    // 읽기는 허용하고 바꿔치기만 막는다.
+    // Allow reads; block only the replace.
     let lock = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)
@@ -245,7 +245,7 @@ fn interrupted_assembly_continues_in_the_same_folder() {
     let store = Archive::open(repo.storage_root()).unwrap();
     let plan = store.plan_assembly(1).unwrap();
 
-    // 조각 하나를 읽지 못해 멈춘 조립. 진행 기록이 남는다.
+    // Assembly stopped by one unreadable chunk. A progress record remains.
     let hash = repo.snapshots.load(1).unwrap().files["d2/f29.txt"].clone();
     let blob = repo.storage_root().join("objects").join(&hash[..2]).join(&hash[2..]);
     let saved = fs::read(&blob).unwrap();
@@ -255,12 +255,12 @@ fn interrupted_assembly_continues_in_the_same_folder() {
     assert_eq!(outcome.failed.len(), 1);
     assert!(dest.join(ASSEMBLY_MARKER).exists());
 
-    // 멈춘 사이에 같은 이름으로 다른 내용이 생긴 파일과, 쓰다 만 임시 파일이 남은 상태를 만든다.
+    // Build a state with a different-content file under the same name created during the interruption, plus a partly written temporary file.
     write(&dest, "d0/f0.txt", "cont");
     write(&dest, "d1/.f1.txt.5-5.foldersvn-tmp", "content");
     fs::write(&blob, saved).unwrap();
 
-    // 다른 회차나 다른 저장소의 조립은 이 폴더에서 이어서 하지 않는다.
+    // Assembly of another snapshot or another storage folder does not resume in this folder.
     let other = Workdir::new("assemble-other");
     let other_root = other.dir("project");
     write(&other_root, "x.txt", "x");
@@ -269,7 +269,7 @@ fn interrupted_assembly_continues_in_the_same_folder() {
     let other_store = Archive::open(other_repo.storage_root()).unwrap();
     assert!(other_store.assemble(&other_store.plan_assembly(1).unwrap(), &dest, false, &[]).is_err());
 
-    // 조립이 쓰지 않은 내용의 파일은 덮어쓰지 않고 빠진 항목으로 알린다. 나머지는 이어서 만든다.
+    // Files with content not written by the assembly are reported as missing, not overwritten. The rest is resumed.
     let outcome = store.assemble(&plan, &dest, false, &[]).unwrap();
     assert!(outcome.resumed);
     assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
@@ -278,7 +278,7 @@ fn interrupted_assembly_continues_in_the_same_folder() {
     assert!(dest.join("d2/f29.txt").is_file());
     assert!(dest.join(ASSEMBLY_MARKER).exists());
 
-    // 그 파일을 옮기면 빠진 파일만 만들고 끝난다.
+    // Once that file is moved away, only the missing files are created and the assembly finishes.
     fs::rename(dest.join("d0/f0.txt"), w.0.join("moved.txt")).unwrap();
     let outcome = store.assemble(&plan, &dest, false, &[]).unwrap();
     assert!(outcome.resumed && outcome.failed.is_empty());
@@ -286,6 +286,6 @@ fn interrupted_assembly_continues_in_the_same_folder() {
     assert_eq!(tree(&dest), tree(&root));
     assert!(!dest.join(ASSEMBLY_MARKER).exists());
 
-    // 끝난 폴더에 다시 조립하지는 않는다.
+    // A finished folder is not assembled into again.
     assert!(store.assemble(&plan, &dest, false, &[]).is_err());
 }

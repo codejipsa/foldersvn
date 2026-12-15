@@ -1,11 +1,11 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 파일·폴더 메모, 회차 메모, 중요 표시.
+//! File and folder notes, snapshot notes, important marks.
 //!
-//! 공유 메모는 메모가 달린 항목이 들어 있는 폴더의 `.foldersvn-notes.json` 에 저장한다. 폴더를
-//! 압축하거나 복사해 넘기면 메모도 함께 가고, 회차에도 함께 저장된다. 폴더 자신의 메모는 그
-//! 폴더 안 메모 파일의 `.` 항목에 둔다. 개인 메모와 회차 메모, 중요 표시는 보관소에만 둔다.
+//! Shared notes are stored in `.foldersvn-notes.json` in the folder containing the noted item. When the folder
+//! is zipped or copied, the notes go with it and are saved in snapshots too. A folder's own note is
+//! the `.` entry of the note file inside it. Personal notes, snapshot notes and important marks live only in the storage folder.
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Local};
@@ -17,9 +17,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::repo::Repo;
 
-/// 폴더마다 두는 공유 메모 파일.
+/// Shared note file kept in each folder.
 pub const NOTES_FILE: &str = ".foldersvn-notes.json";
-/// 메모 하나의 최대 글자 수.
+/// Maximum number of characters in one note.
 pub const MAX_NOTE_CHARS: usize = 2000;
 const SELF_KEY: &str = ".";
 
@@ -31,13 +31,13 @@ pub struct NoteBody {
     pub updated: DateTime<Local>,
 }
 
-/// 화면에 보여줄 메모.
+/// A note as shown in the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Note {
-    /// 프로젝트 기준 상대 경로.
+    /// Path relative to the project.
     pub path: String,
     pub is_folder: bool,
-    /// true 면 폴더 안에 저장돼 폴더를 넘겨받은 사람도 본다.
+    /// If true, stored inside the folder so whoever receives the folder also sees it.
     pub shared: bool,
     pub text: String,
     pub author: String,
@@ -48,7 +48,7 @@ pub struct Note {
 struct SharedFile {
     #[serde(default = "version")]
     version: u32,
-    /// 같은 폴더 안의 이름(폴더 자신은 ".") → 메모.
+    /// Name within the same folder (the folder itself is ".") → note.
     #[serde(default)]
     notes: BTreeMap<String, NoteBody>,
 }
@@ -57,7 +57,7 @@ fn version() -> u32 {
     1
 }
 
-/// 보관소에 두는 개인 메모와 중요 표시, 회차 메모. 키는 상대 경로이며 폴더는 끝에 `/` 를 붙인다.
+/// Personal notes, important marks and snapshot notes kept in the storage folder. Keys are relative paths; folders end with `/`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PrivateFile {
     #[serde(default)]
@@ -66,19 +66,19 @@ struct PrivateFile {
     marks: BTreeMap<String, DateTime<Local>>,
     #[serde(default)]
     snapshots: BTreeMap<u64, NoteBody>,
-    /// 2026-12-03: 날짜 메모. 키는 `YYYY-MM-DD`.
+    /// 2026-12-03: Date notes. Keys are `YYYY-MM-DD`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     days: BTreeMap<String, NoteBody>,
 }
 
-/// 중요 표시. 폴더에 표시하면 그 안의 항목 모두에 해당한다.
+/// Important marks. A mark on a folder applies to everything inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Mark {
     pub path: String,
     pub is_folder: bool,
 }
 
-/// 메모를 쓴 사람. 윈도우 사용자 이름을 쓴다.
+/// Author of the note: the Windows user name.
 pub fn current_author() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
@@ -89,7 +89,7 @@ fn key(path: &str, is_folder: bool) -> String {
     if is_folder { format!("{path}/") } else { path.to_string() }
 }
 
-/// 화면에서 받은 상대 경로를 확인한다. 프로젝트 밖이나 다른 드라이브를 가리킬 수 없다.
+/// Validates a relative path from the UI. It cannot point outside the project or to another drive.
 fn checked_rel(path: &str) -> Result<Vec<String>> {
     let mut parts = Vec::new();
     for part in Path::new(path).components() {
@@ -114,7 +114,7 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T> {
     }
 }
 
-/// `tmp` 에 모두 쓰고 디스크에 내린 뒤 바꿔치기한다. 실패하면 `tmp` 를 지운다.
+/// Writes everything to `tmp`, flushes to disk, then swaps it in. Removes `tmp` on failure.
 fn write_durable(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<()> {
     let write = || -> Result<()> {
         let mut file = fs::File::create(tmp).with_context(|| format!("create {tmp:?}"))?;
@@ -128,7 +128,7 @@ fn write_durable(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<()> {
     })
 }
 
-/// 프로젝트 폴더 안의 공유 메모 파일. 임시 파일 이름은 스냅샷과 감시에서 빠지는 형식을 쓴다.
+/// Shared note file inside the project folder. The temporary file name uses a form excluded from snapshots and watching.
 fn write_shared_json(path: &Path, value: &SharedFile) -> Result<()> {
     write_durable(path, &crate::repo::temp_path(path), &serde_json::to_vec_pretty(value)?)
 }
@@ -139,10 +139,10 @@ fn backup_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// 보관소의 개인 메모. 바꾸기 전 내용을 `.bak` 으로 남긴다.
+/// Personal notes in the storage folder. The previous content is kept as `.bak`.
 fn write_private_json(path: &Path, value: &PrivateFile) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
-    // 지금 파일이 정상일 때만 `.bak` 을 바꾼다. 손상된 파일로 덮으면 되살릴 사본이 없어진다.
+    // Replace `.bak` only when the current file is valid. Overwriting it with a corrupted file leaves no copy to recover from.
     if let Ok(current) = fs::read(path)
         && serde_json::from_slice::<PrivateFile>(&current).is_ok()
     {
@@ -152,7 +152,7 @@ fn write_private_json(path: &Path, value: &PrivateFile) -> Result<()> {
     write_durable(path, &path.with_extension("json.tmp"), &bytes)
 }
 
-/// 개인 메모를 읽는다. 파일이 없거나 손상됐으면 `.bak` 을 읽는다.
+/// Reads personal notes. Reads `.bak` if the file is missing or corrupted.
 fn read_private_json(path: &Path) -> Result<PrivateFile> {
     let main = read_json::<PrivateFile>(path);
     let missing = matches!(fs::metadata(path), Err(e) if e.kind() == ErrorKind::NotFound);
@@ -179,12 +179,12 @@ impl Repo {
     }
 
     fn save_private(&self, file: &PrivateFile) -> Result<()> {
-        // 보관소가 옮겨졌을 때 예전 위치에 만들지 않도록 저장소가 있는지부터 확인한다.
+        // Check that the storage exists first, so a moved storage folder is not recreated at the old location.
         self.policy()?;
         write_private_json(&self.private_path(), file)
     }
 
-    /// 공유 메모와 개인 메모를 모두 읽는다. 백업하지 않거나 제외한 폴더는 보지 않는다.
+    /// Reads both shared and personal notes. Folders not backed up or excluded are skipped.
     pub fn list_notes(&self) -> Result<Vec<Note>> {
         let excluded = self.policy()?.filter();
         let mut found = Vec::new();
@@ -195,7 +195,7 @@ impl Repo {
             }
             let dir = entry.path().parent().unwrap_or(&self.root);
             let dir_rel = self.relative(dir).unwrap_or_default();
-            // 손상된 메모 파일이 있어도 나머지 메모는 보여준다.
+            // Show the remaining notes even if a note file is corrupted.
             let Ok(file) = read_json::<SharedFile>(entry.path()) else { continue };
             for (name, body) in file.notes {
                 let (path, is_folder) = if name == SELF_KEY {
@@ -225,7 +225,7 @@ impl Repo {
         Ok(found)
     }
 
-    /// 메모를 쓰거나 고친다. `text` 가 비어 있으면 지운다. 공유와 개인 중 다른 쪽의 같은 메모는 지운다.
+    /// Writes or edits a note. An empty `text` deletes it. The same note on the other side (shared or personal) is deleted.
     pub fn set_note(&self, path: &str, is_folder: bool, shared: bool, text: &str) -> Result<()> {
         let parts = checked_rel(path)?;
         let text = text.trim();
@@ -240,7 +240,7 @@ impl Repo {
         let rel = parts.join("/");
         self.exclusive(|| {
             if shared && body.is_some() {
-                // 제외하거나 백업하지 않는 폴더의 메모 파일은 목록에 보이지 않는다.
+                // Note files in excluded or non-backed-up folders do not appear in the list.
                 let excluded = self.policy()?.filter();
                 if excluded.matches(&rel) || self.is_ignored_path(Path::new(&rel)) {
                     bail!("{}", crate::tr!("백업하지 않는 항목에는 공유 메모를 달 수 없습니다. 개인 메모로 쓰세요.", "Items that are not backed up cannot have a shared note. Use a personal note."));
@@ -261,7 +261,7 @@ impl Repo {
         })
     }
 
-    /// 공유 메모 파일 하나를 고친다. 메모가 모두 없어지면 파일을 지운다.
+    /// Edits one shared note file. Deletes the file when no notes remain.
     fn write_shared(&self, parts: &[String], is_folder: bool, body: Option<NoteBody>) -> Result<()> {
         let (dir, name) = if is_folder {
             (parts.to_vec(), SELF_KEY.to_string())
@@ -284,7 +284,7 @@ impl Repo {
         }
         let mut file: SharedFile = match read_json(&file_path) {
             Ok(file) => file,
-            // 손상된 메모 파일은 목록에 보이지 않으므로 지울 메모도 없다. 파일은 그대로 둔다.
+            // A corrupted note file does not appear in the list, so there is no note to delete. The file is left as is.
             Err(_) if body.is_none() => return Ok(()),
             Err(e) => return Err(e),
         };
@@ -299,7 +299,7 @@ impl Repo {
                 }
             }
         }
-        // 프로젝트 폴더를 바꾸므로, 멈춘 롤백이 있으면 이어서 하거나 되돌릴 때 결과가 달라진다.
+        // This modifies the project folder, so with a stalled rollback, resuming or reverting it would give a different result.
         crate::guard::ensure_no_pending_restore(self.storage_root())?;
         if file.notes.is_empty() {
             match fs::remove_file(&file_path) {
@@ -339,7 +339,7 @@ impl Repo {
         Ok(self.load_private()?.snapshots)
     }
 
-    /// 삭제한 회차의 메모를 지운다. 회차 삭제가 이미 프로젝트 잠금을 잡고 부른다.
+    /// Deletes notes of deleted snapshots. Called by snapshot deletion, which already holds the project lock.
     pub(crate) fn forget_snapshot_notes(&self, ids: &BTreeSet<u64>) -> Result<()> {
         let mut private = self.load_private()?;
         let before = private.snapshots.len();
@@ -350,7 +350,7 @@ impl Repo {
         Ok(())
     }
 
-    /// `ids` 회차의 설명과 메모를 JSON 으로 만든다. 회차를 지우기 전에 따로 보관할 때 쓴다.
+    /// Builds JSON of the descriptions and notes of snapshots `ids`. Used to keep them separately before deleting snapshots.
     pub fn export_snapshot_notes(&self, ids: &[u64]) -> Result<Vec<u8>> {
         #[derive(Serialize)]
         struct Entry {
@@ -387,7 +387,7 @@ impl Repo {
         Ok(serde_json::to_vec_pretty(&export)?)
     }
 
-    /// 회차 메모를 쓰거나 지운다. 회차 파일은 바꾸지 않는다.
+    /// Writes or deletes a snapshot note. Snapshot files are not modified.
     pub fn set_snapshot_note(&self, id: u64, text: &str) -> Result<()> {
         let text = text.trim();
         if text.chars().count() > MAX_NOTE_CHARS {
@@ -410,12 +410,12 @@ impl Repo {
         })
     }
 
-    /// 2026-12-03: 날짜 메모 전체. 키는 `YYYY-MM-DD`.
+    /// 2026-12-03: All date notes. Keys are `YYYY-MM-DD`.
     pub fn day_notes(&self) -> Result<BTreeMap<String, NoteBody>> {
         Ok(self.load_private()?.days)
     }
 
-    /// 2026-12-03: 날짜 메모를 쓰거나 지운다. `text` 가 비어 있으면 지운다.
+    /// 2026-12-03: Writes or deletes a date note. An empty `text` deletes it.
     pub fn set_day_note(&self, date: &str, text: &str) -> Result<()> {
         let date = checked_date(date)?;
         let text = text.trim();
@@ -439,7 +439,7 @@ impl Repo {
     }
 }
 
-/// 2026-12-03: 화면에서 받은 날짜를 `YYYY-MM-DD` 로 맞춘다. 다른 형식은 거부한다.
+/// 2026-12-03: Normalizes a date from the UI to `YYYY-MM-DD`. Other formats are refused.
 fn checked_date(date: &str) -> Result<String> {
     let parsed = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
         .with_context(|| crate::tr!("날짜 형식이 올바르지 않습니다: {date:?}", "Invalid date format: {date:?}"))?;

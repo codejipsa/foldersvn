@@ -44,8 +44,8 @@ pub struct EventStore {
 }
 
 impl EventStore {
-    /// 저장소의 `events.json` 경로. 프로젝트 루트에 `.foldersvn-link` 가 있으면 중앙 저장소의
-    /// 해당 프로젝트 디렉터리 안으로 리다이렉트된다. 아니면 레거시의 `{root}/.foldersvn/` 안.
+    /// Path to the storage folder's `events.json`. If the project root has `.foldersvn-link`, it is redirected
+    /// into that project's directory in central storage. Otherwise the legacy `{root}/.foldersvn/`.
     pub fn path_for(repo_root: &std::path::Path) -> PathBuf {
         if let Ok(Some(link)) = crate::central::ProjectLink::load(repo_root) {
             crate::central::project_dir(&link.central_root, &link.project_id).join("events.json")
@@ -59,14 +59,14 @@ impl EventStore {
         if !p.exists() {
             return Ok(Self::default());
         }
-        // 손상된 파일을 빈 목록으로 읽으면 다음 저장 때 기존 일정이 모두 사라진다.
+        // Reading a damaged file as an empty list would erase all existing schedules on the next save.
         let bytes = fs::read(&p).with_context(|| format!("read {p:?}"))?;
         serde_json::from_slice(&bytes).with_context(|| crate::tr!("일정 파일을 읽을 수 없습니다: {p:?}", "Cannot read the schedule file: {p:?}"))
     }
 
     pub fn save(&self, repo_root: &std::path::Path) -> Result<()> {
         let p = Self::path_for(repo_root);
-        // 보관소가 옮겨졌을 때 예전 위치에 다시 만들지 않도록 상위 폴더를 만들지 않는다.
+        // The parent folder is not created, so a moved storage folder is not recreated at its old location.
         crate::central::durable::write_file(&p, &serde_json::to_vec_pretty(self)?)
     }
 

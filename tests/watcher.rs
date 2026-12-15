@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 감시 시작·중지 테스트. 임시 폴더만 사용한다.
+//! Watcher start/stop tests. Uses temp folders only.
 
 use std::fs;
 use std::path::PathBuf;
@@ -62,7 +62,7 @@ fn change_after_start_creates_snapshot_and_stop_ends_watching() {
     assert_eq!(repo.snapshots.list().unwrap(), vec![1, 2]);
 }
 
-/// 파일 변경이 없어도 중지 신호에 반응해야 등록 해제나 보관소 변경이 멈추지 않는다.
+/// Must respond to the stop signal without file changes, so unregistering or storage relocation does not hang.
 #[test]
 fn idle_watcher_stops_without_file_events() {
     let w = Workdir::new("idle");
@@ -81,7 +81,7 @@ fn idle_watcher_stops_without_file_events() {
     watcher.join().unwrap().unwrap();
 }
 
-/// 잠긴 파일 때문에 실패하면 알리고, 잠금이 풀리면 파일 변경이 없어도 저장한다.
+/// A failure caused by a locked file is reported, and once the lock is released it saves even without file changes.
 #[cfg(windows)]
 #[test]
 fn locked_file_is_reported_and_saved_after_unlock() {

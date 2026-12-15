@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-10: 오피스 잠금·임시 파일은 스냅샷에 넣지 않고, 백업 파일은 그대로 넣는다.
+//! 2026-12-10: Office lock and temporary files are left out of snapshots; backup files are included.
 
 use std::fs;
 

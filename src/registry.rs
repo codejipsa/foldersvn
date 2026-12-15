@@ -19,8 +19,8 @@ impl Registry {
         Ok(home.join(".foldersvn").join("registry.json"))
     }
 
-    /// 손상된 파일을 빈 목록으로 읽으면 다음 저장 때 등록한 프로젝트가 모두 사라지므로, 사본을
-    /// 읽거나 오류를 낸다.
+    /// Reading a damaged file as an empty list would drop every registered project on the next save, so
+    /// read the copy or fail.
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
         Ok(durable::load_json_with_backup(&path, crate::lang::pick("등록된 프로젝트 목록", "registered project list"))?.unwrap_or_default())
@@ -44,8 +44,8 @@ impl Registry {
         Ok(true)
     }
 
-    /// 폴더가 지워졌거나 이름이 바뀌어 실제 경로를 찾을 수 없어도 등록된 경로와 글자로 비교해
-    /// 지운다. 일치하는 항목이 없으면 오류를 낸다.
+    /// Removes by textual comparison with the registered path, even when the folder was deleted or renamed
+    /// and its real path cannot be resolved. Fails if no entry matches.
     pub fn remove(&mut self, project: impl AsRef<Path>) -> Result<bool> {
         let project = project.as_ref();
         let canon = fs::canonicalize(project).ok();
@@ -62,7 +62,7 @@ impl Registry {
 }
 
 impl Registry {
-    /// 2026-12-03: 폴더가 없어도 등록된 경로와 글자로 비교한다.
+    /// 2026-12-03: Compares textually with the registered path even if the folder is missing.
     pub fn contains(&self, project: impl AsRef<Path>) -> bool {
         let project = project.as_ref();
         let canon = fs::canonicalize(project).ok();
@@ -72,8 +72,8 @@ impl Registry {
             .any(|p| Some(p) == canon.as_ref() || path_key(p) == raw)
     }
 
-    /// 2026-12-03: 등록된 `old` 를 같은 자리에서 `new` 로 바꾼다. 목록 순서는 그대로다.
-    /// `new` 는 있는 폴더여야 하고, 이미 등록되어 있으면 오류다.
+    /// 2026-12-03: Replaces the registered `old` with `new` in place. List order is kept.
+    /// `new` must be an existing folder; it is an error if it is already registered.
     pub fn replace(&mut self, old: impl AsRef<Path>, new: impl AsRef<Path>) -> Result<()> {
         let new = fs::canonicalize(new.as_ref())?;
         if self.contains(&new) {
@@ -93,8 +93,8 @@ impl Registry {
         self.save()
     }
 
-    /// 2026-12-04: 목록을 `order` 순서로 바꾼다. `order` 는 등록된 경로를 빠짐없이 한 번씩 담아야 한다.
-    /// 화면이 보던 목록과 등록 목록이 다르면 오류를 내고 아무것도 바꾸지 않는다.
+    /// 2026-12-04: Reorders the list to `order`. `order` must contain every registered path exactly once.
+    /// If the list shown on screen differs from the registry, fails and changes nothing.
     pub fn reorder(&mut self, order: &[PathBuf]) -> Result<()> {
         if order.len() != self.projects.len() {
             bail!("{}", crate::tr!("프로젝트 목록이 바뀌었습니다. 새로고침한 뒤 다시 옮기세요.", "The project list changed. Refresh and move it again."));
@@ -117,8 +117,8 @@ impl Registry {
     }
 }
 
-/// 경로를 글자로 비교하기 위한 키. `\\?\` 접두사, 구분자 종류, 끝의 구분자 차이를 없애고
-/// 윈도우에서는 대소문자를 구분하지 않는다.
+/// Key for textual path comparison. Removes differences in the `//?/` prefix, separator kind and trailing
+/// separator; case-insensitive on Windows.
 fn path_key(path: &Path) -> String {
     let s = path.to_string_lossy().replace('/', "\\");
     let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {

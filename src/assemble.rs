@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 조립: 원본 폴더가 없어도 선택한 스냅샷을 빈 폴더에 되살린다.
+//! Assemble: restores a selected snapshot into an empty folder, even without the original folder.
 //!
-//! 스냅샷마다 전체 파일 목록이 있으므로 이전 스냅샷을 차례로 적용하지 않고 바로 조립한다.
-//! 보관소의 데이터를 읽기만 하고, 조립한 폴더를 등록하거나 보관소에 연결하지 않는다.
+//! Each snapshot holds the full file list, so it is assembled directly without replaying earlier snapshots.
+//! Storage data is only read; the assembled folder is not registered or linked to the storage folder.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -24,17 +24,17 @@ use crate::repo::{
 };
 use crate::snapshot::ObjectStore;
 
-/// 조립 중인 폴더에 남기는 진행 기록. 끝나면 지우므로, 남아 있으면 중간에 멈춘 것이다.
+/// Progress record kept in the folder being assembled. Removed on completion; if present, assembly was interrupted.
 pub const ASSEMBLY_MARKER: &str = ".foldersvn-assembly.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct AssemblyMarker {
-    /// 조립하던 저장소. 다른 저장소의 조각과 섞이지 않게 한다.
+    /// Storage folder being assembled from. Prevents mixing in chunks from another storage folder.
     storage: PathBuf,
     snapshot_id: u64,
 }
 
-/// 프로젝트 폴더 없이 연 저장소.
+/// Storage folder opened without a project folder.
 pub struct Archive {
     storage_root: PathBuf,
     pub objects: ObjectStore,
@@ -45,11 +45,11 @@ pub struct Archive {
 pub struct AssemblyPlan {
     pub snapshot_id: u64,
     pub files: u64,
-    /// 손상되지 않은 파일의 전체 크기.
+    /// Total size of the undamaged files.
     pub bytes: u64,
-    /// 백업 데이터가 손상됐거나 없어 조립할 수 없는 파일.
+    /// Files that cannot be assembled because their backup data is damaged or missing.
     pub damaged: Vec<String>,
-    /// false 면 폴더를 기록하지 않은 스냅샷이라 빈 폴더를 되살릴 수 없다.
+    /// false if the snapshot does not record folders, so empty folders cannot be restored.
     pub has_folders: bool,
 }
 
@@ -58,18 +58,18 @@ pub struct AssemblyOutcome {
     pub dest: PathBuf,
     pub written: u64,
     pub bytes: u64,
-    /// 동의를 받고 뺀 손상된 파일.
+    /// Damaged files left out with consent.
     pub skipped: Vec<String>,
-    /// 만들지 못한 항목과 원인. 비어 있지 않으면 일부만 조립된 상태다.
+    /// Items that could not be created and why. If non-empty, the folder is only partially assembled.
     pub failed: Vec<String>,
-    /// 중간에 멈춘 조립을 이어서 했는지 여부.
+    /// Whether an interrupted assembly was resumed.
     pub resumed: bool,
-    /// 이어서 할 때 이미 맞게 만들어져 있어 건너뛴 파일 수. `written` 에 포함된다.
+    /// Files skipped on resume because they were already correct. Included in `written`.
     pub reused: u64,
 }
 
 impl AssemblyOutcome {
-    /// 빠진 항목이 없을 때만 조립한 폴더를 반환한다.
+    /// Returns the assembled folder only if no items are missing.
     pub fn into_result(self) -> Result<PathBuf> {
         let missing = [self.skipped, self.failed].concat();
         if !missing.is_empty() {
@@ -90,13 +90,13 @@ impl Archive {
         })
     }
 
-    /// `project_id` 는 화면에서 받은 값이므로 경로로 쓰기 전에 형식을 확인한다.
+    /// `project_id` comes from the UI, so its format is validated before use in a path.
     pub fn open_central(central_root: &Path, project_id: &str) -> Result<Self> {
         let id = Uuid::parse_str(project_id).context(crate::lang::pick("잘못된 프로젝트 번호입니다.", "Invalid project ID."))?;
         Self::open(&project_dir(central_root, &id.hyphenated().to_string()))
     }
 
-    /// 아무것도 바꾸지 않고, 조립에 쓸 백업 데이터를 모두 검사한다.
+    /// Changes nothing; verifies all backup data needed for the assembly.
     pub fn plan_assembly(&self, snapshot_id: u64) -> Result<AssemblyPlan> {
         with_storage_lock(&self.storage_root, || {
             let snap = self.snapshots.load(snapshot_id)?;
@@ -108,7 +108,7 @@ impl Archive {
             let damaged = find_damaged(&self.objects, &files);
             let bytes = files
                 .iter()
-                // `damaged` 는 파일 목록과 같은 순서로 정렬돼 있다.
+                // `damaged` is sorted in the same order as the file list.
                 .filter(|(path, _)| damaged.binary_search_by(|d| d.as_str().cmp(path)).is_err())
                 .filter_map(|(_, hash)| self.objects.size(hash))
                 .sum();
@@ -122,8 +122,8 @@ impl Archive {
         })
     }
 
-    /// `plan` 의 스냅샷을 빈 폴더 `dest` 에 조립한다. 손상된 파일이 있으면 `skip_damaged` 가
-    /// true 일 때만 그 파일을 빼고 조립한다. 저장소와 `keep_out` 안에는 조립하지 않는다.
+    /// Assembles the snapshot in `plan` into the empty folder `dest`. Damaged files are left out only if
+    /// `skip_damaged` is true. Never assembles inside the storage folder or `keep_out`.
     pub fn assemble(
         &self,
         plan: &AssemblyPlan,
@@ -150,7 +150,7 @@ impl Archive {
             ));
         }
         let snap = self.snapshots.load(plan.snapshot_id)?;
-        // 하나라도 허용되지 않는 경로가 있으면 폴더를 만들기 전에 멈춘다.
+        // Stop before creating the folder if any path is not allowed.
         for rel in snap.files.keys().chain(snap.empty_folders.iter().flatten()) {
             checked_target(dest, rel)?;
         }
@@ -160,7 +160,7 @@ impl Archive {
             snapshot_id: plan.snapshot_id,
         };
         let existed = dest.try_exists()?;
-        // 같은 저장소의 같은 회차를 조립하다 멈춘 폴더면 이어서 한다. 그 밖에는 빈 폴더만 쓴다.
+        // Resume a folder interrupted while assembling the same snapshot of the same storage folder. Otherwise require an empty folder.
         let resume = existed && read_marker(dest).as_ref() == Some(&marker);
         let root = if resume {
             fs::canonicalize(dest)?
@@ -213,8 +213,8 @@ impl Archive {
                         outcome.reused += 1;
                         return Ok(size);
                     }
-                    // 이 조립은 다 쓴 파일만 최종 이름으로 바꾸므로, 내용이 다른 파일은 멈춘 사이에
-                    // 다른 프로그램이나 사람이 만든 것이다. 덮어쓰지 않고 빠진 항목으로 알린다.
+                    // This assembly renames only fully written files to their final names, so a file with different content
+                    // was created by another program or person during the interruption. Report it as missing; do not overwrite.
                     if fs::symlink_metadata(&path).is_ok() {
                         bail!("{}", crate::tr!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요", "A different file with the same name appeared while assembling was paused, so it was not overwritten. Move that file and continue again"));
                     }
@@ -222,7 +222,7 @@ impl Archive {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent).with_context(|| format!("mkdir {parent:?}"))?;
                 }
-                // 다 쓴 뒤에 디스크에 내리고 바꿔치기해야 멈췄을 때 반쯤 쓰인 파일이 맞는 이름으로 남지 않는다.
+                // Flush to disk before renaming, so an interruption never leaves a half-written file under the final name.
                 let tmp = temp_path(&path);
                 let size = self.objects.copy_to(hash, &tmp, |copied| {
                     amount.bytes = done + copied;
@@ -230,7 +230,7 @@ impl Archive {
                 })?;
                 durable::sync_file(&tmp)
                     .and_then(|()| {
-                        // 이어서 할 때 다른 파일을 덮어쓰지 않도록, 이름을 바꾸기 직전에도 확인한다.
+                        // Check again right before renaming so a resume never overwrites another file.
                         if resume && fs::symlink_metadata(&path).is_ok() {
                             bail!("{}", crate::tr!("조립을 멈춘 사이에 같은 이름의 다른 파일이 생겨 덮어쓰지 않았습니다. 그 파일을 옮긴 뒤 다시 이어서 하세요", "A different file with the same name appeared while assembling was paused, so it was not overwritten. Move that file and continue again"));
                         }
@@ -264,9 +264,9 @@ impl Archive {
             }
         }
         progress::report(Phase::Assemble, &amount, "");
-        // 빠진 항목이 있으면 원인을 해결한 뒤 같은 폴더에서 이어서 할 수 있게 기록을 남긴다.
+        // If items are missing, keep the record so the same folder can be resumed after fixing the cause.
         if outcome.failed.is_empty() {
-            // 기록을 지우기 전에 바뀐 이름들을 디스크에 내려야 정전 뒤에 빠진 파일이 없는 것처럼 보이지 않는다.
+            // Flush the renames before removing the record, so a power loss cannot make missing files look complete.
             durable::sync_tree_dirs(&root);
             fs::remove_file(root.join(ASSEMBLY_MARKER))
                 .with_context(|| format!("remove {ASSEMBLY_MARKER}"))?;
@@ -276,7 +276,7 @@ impl Archive {
 
     fn check_destination(&self, root: &Path, keep_out: &[PathBuf], required: u64) -> Result<()> {
         for dir in keep_out.iter().chain([&self.storage_root]) {
-            // 없는 폴더 안에는 조립할 수 없으므로 검사하지 않아도 된다.
+            // Nothing can be assembled inside a nonexistent folder, so no check is needed.
             if fs::canonicalize(dir).is_ok_and(|dir| root.starts_with(&dir)) {
                 bail!("{}", crate::tr!(
                     "보관소나 등록된 프로젝트 안에는 조립할 수 없습니다. 다른 빈 폴더를 선택하거나 등록을 해제하세요: {root:?}", "Cannot assemble inside the storage or a registered project. Choose another empty folder or unregister the project: {root:?}"
@@ -296,7 +296,7 @@ fn read_marker(root: &Path) -> Option<AssemblyMarker> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// 파일을 쓰기 전에 디스크에 기록해야 정전 뒤에도 이어서 할 수 있다.
+/// Must be written to disk before any file is written, so resume works after a power loss.
 fn write_marker(root: &Path, marker: &AssemblyMarker) -> Result<()> {
     let path = root.join(ASSEMBLY_MARKER);
     let mut file = fs::File::create(&path).with_context(|| format!("create {path:?}"))?;
@@ -305,7 +305,7 @@ fn write_marker(root: &Path, marker: &AssemblyMarker) -> Result<()> {
     Ok(())
 }
 
-/// 이미 맞는 내용으로 만들어진 파일이면 크기를 반환한다.
+/// Returns the size if the file already exists with the correct content.
 fn matching_file(path: &Path, hash: &str) -> Option<u64> {
     let md = fs::symlink_metadata(path).ok()?;
     if !md.is_file() {
@@ -314,7 +314,7 @@ fn matching_file(path: &Path, hash: &str) -> Option<u64> {
     (ObjectStore::hash_file(path).ok()? == hash).then_some(md.len())
 }
 
-/// 멈추기 전에 쓰던 임시 파일을 지운다.
+/// Removes temporary files left by the interrupted run.
 fn remove_temp_files(root: &Path) {
     for entry in walkdir::WalkDir::new(root).into_iter().flatten() {
         if entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX) {
@@ -323,7 +323,7 @@ fn remove_temp_files(root: &Path) {
     }
 }
 
-/// 폴더가 없으면 만들고, 비어 있는지 확인해 실제 경로를 반환한다.
+/// Creates the folder if missing, checks that it is empty and returns its canonical path.
 pub(crate) fn prepare_empty_folder(dest: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dest).with_context(|| format!("mkdir {dest:?}"))?;
     let root = fs::canonicalize(dest)?;

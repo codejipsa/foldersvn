@@ -71,7 +71,7 @@ body {
   margin-bottom: 4px;
 }
 
-/* 2026-12-04: 왼쪽 순번·단계 칸과 오른쪽 내용 칸 */
+/* 2026-12-04: Left column for number and stage, right column for content */
 .project-list li[data-path] {
   display: flex;
   align-items: flex-start;
@@ -115,10 +115,10 @@ body {
 .stage-done { background: #e4f4ea; color: #23784a; }
 .stage-maintain { background: #e2f3f3; color: #11706f; }
 .project-list li.active .proj-stage { background: rgba(255, 255, 255, 0.92); }
-/* 2026-12-04: 완료단계는 흐리게 보여 진행 중인 프로젝트와 구분한다. */
+/* 2026-12-04: Completed stages are dimmed to set them apart from projects in progress. */
 .project-list li.is-done:not(.active) .proj-body { opacity: 0.55; }
 .project-list li.is-done:not(.active):hover { background: var(--row-hover); }
-/* 2026-12-04: 끌어 옮기기 */
+/* 2026-12-04: Drag to reorder */
 body.proj-dragging, body.proj-dragging * { cursor: grabbing !important; }
 .project-list li.dragging { opacity: 0.45; }
 .project-list li.drop-before::before,
@@ -570,14 +570,14 @@ button.danger:active {
 .diff-body.whole-created .diff-line { background: rgba(76, 175, 80, 0.14); }
 .diff-body.whole-deleted .diff-line { background: rgba(224, 93, 93, 0.14); }
 
-/* ---- 분할 (side-by-side) diff 뷰어 ---- */
+/* ---- Split (side-by-side) diff viewer ---- */
 
 .diff-split {
   flex: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
   column-gap: 1px;
-  background: var(--border); /* column-gap 사이로 비치는 구분선 */
+  background: var(--border); /* divider showing through the column-gap */
   min-height: 0;
   width: 100%;
 }
@@ -641,7 +641,7 @@ button.danger:active {
   background: rgba(43, 125, 233, 0.3);
 }
 
-/* 분할 뷰에서는 각 라인 자체의 양쪽 여백을 줄이고 placeholder/빈 공간 처리 */
+/* In split view, reduce each line's side padding and handle placeholder/empty space */
 .diff-split .diff-line,
 .diff-single .diff-line {
   min-width: 100%;
@@ -662,7 +662,7 @@ button.danger:active {
   color: transparent;
 }
 
-/* ---- 사이드바 네비게이션 (홈 메뉴) ---- */
+/* ---- Sidebar navigation (home menu) ---- */
 
 .sidebar-nav {
   padding: 8px;
@@ -710,7 +710,7 @@ button.danger:active {
   font-weight: 600;
 }
 
-/* ---- 프로젝트 뷰 상단바 (← 홈) ---- */
+/* ---- Project view top bar (← home) ---- */
 
 .project-topbar {
   margin-bottom: 12px;
@@ -732,7 +732,7 @@ button.danger:active {
   color: var(--text);
 }
 
-/* ---- 캘린더 뷰 ---- */
+/* ---- Calendar view ---- */
 
 #calendar-view {
   display: flex;
@@ -874,7 +874,7 @@ button.danger:active {
   color: #fff;
 }
 
-/* ---- 날짜 상세 패널 ---- */
+/* ---- Date detail panel ---- */
 
 .day-detail {
   border: 1px solid var(--border);
@@ -1000,7 +1000,7 @@ button.danger:active {
   white-space: nowrap;
 }
 
-/* ---- 프로젝트 헤더 확장 (D-day 뱃지 + 기간 요약) ---- */
+/* ---- Project header extension (D-day badge + period summary) ---- */
 
 .project-head-left {
   min-width: 0;
@@ -1063,13 +1063,13 @@ button.danger:active {
 }
 .proj-range-line { display: block; line-height: 1.6; }
 
-/* 2026-12-04: 개발 종료 뒤 단계 표시 */
+/* 2026-12-04: Stage shown after development ends */
 .dday-badge.dday-done {
   background: #eef1f5;
   color: #4a5a70;
   border: 1px solid #cdd6e2;
 }
-/* 2026-12-07: 한글 배지는 고정폭 글꼴이면 글자 사이가 벌어지므로 본문 글꼴을 쓴다. */
+/* 2026-12-07: Hangul badges spread out in a monospace font, so the body font is used. */
 .dday-badge.dday-done, .dday-badge.dday-maint, .dday-badge.dday-none { font-family: inherit; letter-spacing: 0; font-size: 14px; }
 .dday-badge.dday-maint {
   background: #e2f3f3;
@@ -1077,7 +1077,7 @@ button.danger:active {
   border: 1px solid #9fd3d2;
 }
 
-/* 2026-12-04: 일정 설정 창의 유지보수·인수인계 */
+/* 2026-12-04: Maintenance and handover in the schedule settings dialog */
 .dates-dialog:has(.sched-body) { width: min(760px, 94vw); max-height: 92vh; }
 .sched-body { overflow-y: auto; }
 .sched-title {
@@ -1106,7 +1106,7 @@ button.danger:active {
 .event-body .handover-row input { padding: 6px 8px; }
 .ho-arrow { color: var(--muted); }
 
-/* ---- 프로젝트 전용 달력 ---- */
+/* ---- Per-project calendar ---- */
 
 .proj-cal {
   display: flex;
@@ -1189,7 +1189,7 @@ button.small {
   font-size: 12px;
 }
 
-/* ---- 이벤트 리스트 ---- */
+/* ---- Event list ---- */
 
 .event-list {
   display: flex;
@@ -1260,7 +1260,7 @@ button.small {
   color: var(--muted);
 }
 
-/* ---- 선택 날짜 상세 패널의 이벤트 섹션 ---- */
+/* ---- Event section of the selected date detail panel ---- */
 
 .day-section-title {
   font-size: 12px;
@@ -1271,7 +1271,7 @@ button.small {
   text-transform: uppercase;
 }
 
-/* ---- 스냅샷 details 래퍼 ---- */
+/* ---- Snapshot details wrapper ---- */
 
 .snapshots-details {
   border: 1px solid var(--border);
@@ -1303,7 +1303,7 @@ button.small {
   padding-top: 4px;
 }
 
-/* ---- 날짜 상세용 스냅샷 접기 ---- */
+/* ---- Collapsible snapshots in date details ---- */
 
 .day-snap-details {
   margin-top: 4px;
@@ -1333,7 +1333,7 @@ button.small {
   margin-top: 6px;
 }
 
-/* ---- 이벤트/날짜 설정 모달 ---- */
+/* ---- Event/date settings modal ---- */
 
 .event-dialog,
 .dates-dialog {
@@ -1490,7 +1490,7 @@ button.small {
   overflow: hidden;
 }
 
-/* ---- 설정 모달 ---- */
+/* ---- Settings modal ---- */
 
 .settings-dialog {
   position: relative;
@@ -1719,7 +1719,7 @@ button.small {
   color: var(--deleted) !important;
 }
 
-/* ---- 롤백 확인 모달 ---- */
+/* ---- Rollback confirmation modal ---- */
 
 .rollback-dialog {
   position: relative;
@@ -1811,7 +1811,7 @@ button.small {
 .rollback-section li.rb-modify { color: var(--modified); }
 .rollback-section li.rb-delete { color: var(--deleted); text-decoration: line-through; }
 
-/* ---- 선택 복구 리스트 (체크박스 + 변경유형 배지 + 필터) ---- */
+/* ---- Selective restore list (checkbox + change type badge + filter) ---- */
 
 .rb-toolbar {
   display: flex;
@@ -1921,7 +1921,7 @@ button.small {
   white-space: nowrap;
 }
 
-/* ---- 복원 방지 (guard) 행 표시 ---- */
+/* ---- Restore protection (guard) row marker ---- */
 .rb-row-protected {
   opacity: 0.6;
 }
@@ -1961,7 +1961,7 @@ button.small {
   background: rgba(100, 180, 255, 0.28);
 }
 
-/* ---- 설정 다이얼로그: 복원 방지 섹션 ---- */
+/* ---- Settings dialog: restore protection section ---- */
 .guard-list {
   margin: 10px 0;
   border: 1px solid var(--border);
@@ -2048,7 +2048,7 @@ button.small {
   border-color: var(--accent);
 }
 
-/* ---- 컨텍스트 메뉴 ---- */
+/* ---- Context menu ---- */
 
 .ctx-menu {
   position: fixed;
@@ -2085,7 +2085,7 @@ button.small {
   margin: 0;
 }
 
-/* 작업 팝업 */
+/* Task popup */
 .task-popup {
   z-index: 1300;
 }
@@ -2163,7 +2163,7 @@ button.small {
   display: none;
 }
 
-/* 중앙 보관소 변경 */
+/* Central storage relocation */
 .central-change-modal {
   z-index: 1200;
 }
@@ -2200,7 +2200,7 @@ button.small {
   overflow-wrap: anywhere;
 }
 
-/* ---- 회차 비교·롤백 방식·조립 ---- */
+/* ---- Snapshot compare, rollback mode, assemble ---- */
 
 .snap-damaged td {
   color: var(--muted);
@@ -2356,7 +2356,7 @@ button.small {
   gap: 12px;
 }
 
-/* ---- 프로젝트 탭 ---- */
+/* ---- Project tabs ---- */
 
 .proj-tabs {
   display: flex;
@@ -2401,7 +2401,7 @@ button.small {
   display: none;
 }
 
-/* ---- 회차 화면 ---- */
+/* ---- Snapshot screen ---- */
 
 .history {
   display: grid;
@@ -2872,7 +2872,7 @@ button.small {
   background: var(--row-hover);
 }
 
-/* ---- 메모 · 중요 표시 · 추천 표시 ---- */
+/* ---- Notes, important marks, recommended marks ---- */
 
 .ctx-menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
 .ctx-menu-item.danger { color: var(--danger, #c0392b); }
@@ -2977,12 +2977,12 @@ button.small {
 .note-text:focus { outline: none; border-color: var(--accent); }
 .note-foot-info { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 12px; }
 
-/* ---- 앱 잠금 ---- */
+/* ---- App lock ---- */
 
 .lock-screen {
   position: fixed;
   inset: 0;
-  z-index: 5000; /* 작업 창·보관소 변경 창보다 위 */
+  z-index: 5000; /* above the task window and storage relocation window */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3038,7 +3038,7 @@ button.small {
 .lock-idle-row select:focus { border-color: var(--accent); }
 .lock-idle-row { max-width: 360px; }
 
-/* 폴더 이름 바로 옆에 중요·메모·추천 표시를 두고, 개수는 오른쪽 끝에 둔다. */
+/* Important/note/recommended marks sit right next to the folder name; counts go at the far right. */
 .change-group-head .change-group-path { flex: 0 1 auto; }
 .change-group-head .change-group-counts { margin-left: auto; }
 
@@ -3047,7 +3047,7 @@ button.small {
 .startup-foot { gap: 8px; }
 .startup-foot button { white-space: nowrap; }
 
-/* ---- 프로젝트 색 ---- */
+/* ---- Project colors ---- */
 
 .proj-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .proj-dot {
@@ -3088,7 +3088,7 @@ button.small {
 .cal-proj-dots { font-size: 12px; }
 .cal-proj-dot .proj-dot { width: 10px; height: 10px; }
 
-/* ---- 정리 화면 트리 ---- */
+/* ---- Cleanup screen tree ---- */
 
 .scope-dialog { width: min(1040px, 96vw); }
 .scope-tree { max-height: 56vh; }
@@ -3135,7 +3135,7 @@ button.small {
 .suggest-info { color: #4a5a70; background: rgba(30, 70, 130, 0.035); border-color: rgba(30, 70, 130, 0.08); }
 .suggest-off { color: var(--muted); background: transparent; border-color: var(--border); }
 
-/* 작게 본 작업: 누르면 다시 크게 본다. */
+/* Minimized task: click to expand again. */
 .task-row { position: relative; }
 .task-expand { display: none; }
 .task-mini-list .task-row { pointer-events: auto; }
@@ -3149,9 +3149,9 @@ button.small {
 }
 .task-mini-list .task-title { padding-right: 76px; }
 
-/* ---- 등록 해제 ---- */
+/* ---- Unregister ---- */
 .unregister-dialog { width: min(560px, 94vw); }
-/* 2026-12-03: 원본소스 이관 창 */
+/* 2026-12-03: Original source move dialog */
 .srcmove-dialog { width: min(620px, 94vw); }
 .srcmove-row { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
 .srcmove-pick { display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -3181,7 +3181,7 @@ button.small {
 .unregister-danger p { margin: 0 0 8px; }
 .unregister-danger input { width: 100%; }
 
-/* 메뉴 안의 색 한 줄 */
+/* Color row inside a menu */
 .ctx-swatch-row {
   display: flex;
   align-items: center;
@@ -3199,7 +3199,7 @@ button.small {
   cursor: pointer;
 }
 .ctx-swatch-pick:hover { transform: scale(1.2); }
-/* 2026-12-04: 메뉴 안의 단계 고르기 */
+/* 2026-12-04: Stage picker inside a menu */
 .ctx-stage-row { display: flex; align-items: flex-start; gap: 5px; padding: 7px 14px; }
 .ctx-stage-row .ctx-swatch-label { line-height: 22px; }
 .ctx-stage-grid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
@@ -3209,7 +3209,7 @@ button.small {
 .ctx-swatch-pick.current { border-color: var(--panel); box-shadow: 0 0 0 2px var(--text); }
 .color-picker-input { position: fixed; left: -100px; top: 0; width: 1px; height: 1px; opacity: 0; }
 
-/* ---- 프로그램 정보 ---- */
+/* ---- About ---- */
 .about-dialog { width: min(460px, 92vw); }
 .about-body { font-size: 13px; line-height: 1.6; }
 .about-body p { margin: 4px 0 6px; }
@@ -3263,7 +3263,7 @@ button.small {
   cursor: default;
 }
 
-/* ---- 2026-12-03: 달력 모아보기 · 날짜 메모 ---- */
+/* ---- 2026-12-03: Calendar overview, date notes ---- */
 
 .cal-head-actions {
   display: flex;
@@ -3355,7 +3355,7 @@ button.small {
   cursor: pointer;
 }
 
-/* 2026-12-10: 다시 등록할 때 이어갈 이력 고르기 */
+/* 2026-12-10: Choose the history to continue when registering again */
 .history-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 260px; overflow-y: auto; }
 .history-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border, #d6e0ee); border-radius: 6px; cursor: pointer; font-size: 13px; }
 .history-item input { margin-top: 3px; }

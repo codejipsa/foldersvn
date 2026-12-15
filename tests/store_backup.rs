@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 보관소 백업 테스트. 전역 설정 파일은 쓰지 않고 임시 폴더만 사용한다.
+//! Storage backup tests. The global settings file is not used; only temporary folders.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,7 +53,7 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// 보관소에서 사본에 들어가야 하는 파일. latest 와 잠금 파일은 뺀다.
+/// Files in the storage folder that belong in the copy. latest and lock files are left out.
 fn expected(central: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut all = files(central);
     all.retain(|rel, _| {
@@ -72,7 +72,7 @@ fn copy_of(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     all
 }
 
-/// 프로젝트 2개가 있는 보관소.
+/// Storage folder with 2 projects.
 fn store(w: &Workdir) -> (PathBuf, Vec<(PathBuf, Repo)>) {
     let central = w.dir("central");
     let mut projects = Vec::new();
@@ -103,7 +103,7 @@ fn copy_is_complete_and_usable() {
     assert_eq!(copy_of(&folder), expected(&central));
     assert_eq!(report.total_files, report.copied_files);
 
-    // 사본만으로도 회차를 조립할 수 있다.
+    // Snapshots can be assembled from the copy alone.
     let (root, _) = &projects[0];
     let id = ProjectLink::load(root).unwrap().unwrap().project_id;
     let archive = Archive::open(&project_dir(&folder, &id)).unwrap();
@@ -124,17 +124,17 @@ fn replace_keeps_old_copy_until_new_one_is_verified() {
     let folder = dest.join(BACKUP_DIR);
     let first = copy_of(&folder);
 
-    // 취소하면 기존 사본은 그대로 남고, 다음 실행에서 이어서 복사한다.
+    // On cancel the existing copy remains, and the next run resumes copying.
     let (root, repo) = &projects[0];
     fs::write(root.join("new.txt"), "new").unwrap();
     repo.create_snapshot("2").unwrap();
     assert!(run_backup(&central, &settings, &[], &AtomicBool::new(true)).is_err());
     assert_eq!(copy_of(&folder), first);
 
-    // 그사이 지운 회차는 새 사본에 남지 않는다.
+    // Snapshots deleted in between do not remain in the new copy.
     let plan = repo.plan_delete(&[1]).unwrap();
     repo.delete_snapshots(&plan, true).unwrap();
-    // 멈추기 전에 복사해 둔 파일은 다시 복사하지 않는다.
+    // Files copied before the stop are not copied again.
     let partial = dest.join(format!("{BACKUP_DIR}.partial"));
     fs::copy(central.join("central.json"), partial.join("central.json")).unwrap();
     let report = run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
@@ -151,7 +151,7 @@ fn replace_recovers_when_interrupted_while_swapping() {
     let dest = w.dir("dest");
     let settings = settings(&dest, BackupMode::Replace);
     run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
-    // 기존 사본 이름을 바꾼 직후 멈춘 상태.
+    // State stopped right after renaming the existing copy.
     let folder = dest.join(BACKUP_DIR);
     fs::rename(&folder, dest.join(format!("{BACKUP_DIR}.old"))).unwrap();
     run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
@@ -176,7 +176,7 @@ fn incremental_adds_new_data_and_keeps_deleted_snapshots() {
     let report = run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
     assert!(report.copied_files > 0 && report.copied_files < 10, "{report:?}");
     let second = copy_of(&dest.join(BACKUP_DIR));
-    // 원본에서 지운 회차와 그 내용은 사본에 남는다.
+    // Snapshots deleted from the original, and their content, remain in the copy.
     for (rel, bytes) in &first {
         assert_eq!(second.get(rel), Some(bytes), "{rel}");
     }
@@ -204,7 +204,7 @@ fn dated_copies_keep_only_the_newest() {
         assert_eq!(copy_of(folder), expected(&central));
     }
 
-    // 멈춘 날짜별 사본은 다음 실행에서 이어서 끝낸다.
+    // A stopped dated copy is finished on the next run.
     assert!(run_backup(&central, &settings, &[], &AtomicBool::new(true)).is_err());
     let report = run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
     let names: Vec<_> = fs::read_dir(&dest).unwrap().map(|e| e.unwrap().path()).collect();
@@ -228,17 +228,17 @@ fn schedule_runs_on_time_and_catches_up_only_when_asked() {
     let at = |d: u32, h: u32, m: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, 0).unwrap();
     let mut s = BackupSettings {
         repeat: Repeat::Days,
-        days: [1, 3].into(), // 월, 수
+        days: [1, 3].into(), // Mon, Wed
         times: vec!["03:00".into(), "13:30".into()],
         ..Default::default()
     };
-    // 2026-12-07 은 월요일이다.
+    // 2026-12-07 is a Monday.
     assert_eq!(s.next_slot(at(5, 12, 0)), Some(at(7, 3, 0)));
     assert_eq!(s.next_slot(at(7, 3, 0)), Some(at(7, 13, 30)));
     assert_eq!(s.next_slot(at(7, 14, 0)), Some(at(9, 3, 0)));
     assert_eq!(s.decide(at(7, 2, 0), at(7, 2, 59)), Decision::Wait);
     assert_eq!(s.decide(at(7, 2, 0), at(7, 3, 5)), Decision::Run(at(7, 3, 0)));
-    // 꺼져 있다가 늦게 켜면 놓친 시각은 건너뛰거나, 원하면 한 번만 실행한다.
+    // When started late after being off, missed times are skipped, or optionally run once.
     assert_eq!(s.decide(at(5, 0, 0), at(9, 9, 0)), Decision::Skip(at(9, 3, 0)));
     s.catch_up = true;
     assert_eq!(s.decide(at(5, 0, 0), at(9, 9, 0)), Decision::Run(at(9, 3, 0)));
@@ -260,7 +260,7 @@ fn schedule_runs_on_time_and_catches_up_only_when_asked() {
     assert!(no_day.normalized().is_err());
 }
 
-/// 이어서 복사하는 사본에서 크기는 같지만 내용이 손상된 파일을 찾아 다시 복사한다.
+/// A resumed copy finds files with the same size but corrupted content and copies them again.
 #[test]
 fn incremental_recopies_same_size_corruption() {
     let w = Workdir::new("verify");
@@ -271,7 +271,7 @@ fn incremental_recopies_same_size_corruption() {
     let base = dest.join(BACKUP_DIR);
     assert!(base.join(VERIFIED_FILE).is_file(), "첫 실행은 전체 확인으로 기록한다");
 
-    // 사본의 파일 내용 하나를 같은 크기로 바꾼다. 수정 시각은 원본보다 늦다.
+    // Replace one file's content in the copy with the same size. Its modification time is later than the original.
     let object = walkdir::WalkDir::new(base.join("projects"))
         .into_iter()
         .flatten()
@@ -283,17 +283,17 @@ fn incremental_recopies_same_size_corruption() {
     broken[0] ^= 0xff;
     fs::write(&object, &broken).unwrap();
 
-    // 평소에는 크기만 보므로 다시 복사하지 않는다.
+    // Normally only size is checked, so it is not copied again.
     let report = run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
     assert_eq!(report.copied_files, 0);
     assert_eq!(fs::read(&object).unwrap(), broken);
 
-    // 전체 확인을 하면 찾아서 다시 복사한다.
+    // A full verification finds it and copies it again.
     let report = run_backup_with(&central, &settings, &[], &AtomicBool::new(false), true).unwrap();
     assert_eq!(report.copied_files, 1);
     assert_eq!(fs::read(&object).unwrap(), original);
 
-    // 전체 확인 기록이 없으면 다음 실행에서 자동으로 전체 확인한다.
+    // Without a full verification record, the next run verifies fully.
     fs::write(&object, &broken).unwrap();
     fs::remove_file(base.join(VERIFIED_FILE)).unwrap();
     let report = run_backup(&central, &settings, &[], &AtomicBool::new(false)).unwrap();
@@ -304,7 +304,7 @@ fn incremental_recopies_same_size_corruption() {
     }
 }
 
-/// 끝났다는 기록이 없는 사본과 이전 사본이 함께 있으면 어느 쪽도 지우지 않는다.
+/// If a copy without a completion record and a previous copy both exist, neither is deleted.
 #[test]
 fn replace_keeps_both_copies_when_new_one_is_unconfirmed() {
     let w = Workdir::new("unconfirmed");

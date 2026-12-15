@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-// 2026-12-08: main.js 문구의 영어 사전. "<키>|one" 은 n === 1, "<키>|<문맥>" 은 tc() 용.
+// 2026-12-08: English dictionary for main.js text. "<key>|one" is for n === 1; "<key>|<context>" is for tc().
 window.I18N_EN = Object.assign(window.I18N_EN || {}, {
   "개발 {s} ~ {e} · 개발기간 {whole} · 완료": "Development {s} ~ {e} · development period {whole} · completed",
   "개발 {s} ~ {e} · 예정 {whole} · 시작 D-{v}": "Development {s} ~ {e} · planned {whole} · starts in D-{v}",

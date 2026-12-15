@@ -1,11 +1,11 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-03: 성능 벤치마크. 스냅샷과 변경 확인의 소요 시간을 잰다.
+//! 2026-12-03: Performance benchmark. Measures the time taken by snapshots and change checks.
 //!
-//! 시나리오별로 초기 스냅샷 / 1파일 수정 후 스냅샷 / 변경 없음 체크 소요 시간을 측정한다.
-//! `cargo test --test perf --release -- --nocapture` 로 돌리면 println 출력됨.
-//! 디버그 빌드는 10배 이상 느리므로 반드시 --release.
+//! Measures initial snapshot / snapshot after one file edit / no-change check times per scenario.
+//! Run with `cargo test --test perf --release -- --nocapture` to see println output.
+//! Debug builds are more than 10x slower, so always use --release.
 
 use std::fs;
 use std::path::Path;
@@ -34,7 +34,7 @@ impl Drop for Workdir {
     }
 }
 
-/// `count` 개의 파일을 `root` 아래 3층 트리로 분산 생성. 각 파일은 대략 size_each 바이트.
+/// Creates `count` files spread over a 3-level tree under `root`. Each file is about size_each bytes.
 fn seed_files(root: &Path, count: usize, size_each: usize) -> std::io::Result<()> {
     for i in 0..count {
         let dir = root
@@ -70,20 +70,20 @@ fn run_scenario(label: &str, count: usize, size_each: usize) {
     let _ = repo.create_snapshot("초기").expect("first snap");
     let first_dur = t_first.elapsed();
 
-    // 파일 1개만 수정 → 두 번째 스냅샷 (매 저장마다 일어나는 비용)
+    // Edit one file → second snapshot (the cost paid on every save)
     fs::write(root.join("mod0/sub0/f0.txt"), b"MODIFIED content\n").unwrap();
     let t_second = Instant::now();
     let _ = repo.create_snapshot("두번째").expect("second snap");
     let second_dur = t_second.elapsed();
 
-    // 변경 없음 체크 (watcher 가 이벤트 받고 불 때마다 호출됨)
+    // No-change check (called whenever the watcher receives an event)
     let t_nochange = Instant::now();
     let _ = repo
         .create_snapshot_if_changed("no-change")
         .expect("no-change");
     let nochange_dur = t_nochange.elapsed();
 
-    // 디스크 사용량 참고치
+    // Disk usage for reference
     let foldersvn_size = dir_size(&root.join(".foldersvn")).unwrap_or(0);
     let total_input = (count * size_each) as u64;
 
@@ -122,19 +122,19 @@ fn dir_size(p: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
-/// 작은 폴더 — 전형적인 Rust/Node 저장소 수준
+/// Small folder: a typical Rust/Node repository
 #[test]
 fn perf_small_100_files_500b() {
     run_scenario("small (100 files, 500 B each)", 100, 500);
 }
 
-/// 중간 — 중형 Rails/Spring 프로젝트
+/// Medium: a mid-sized Rails/Spring project
 #[test]
 fn perf_medium_1000_files_2kb() {
     run_scenario("medium (1,000 files, 2 KB each)", 1_000, 2_000);
 }
 
-/// 큰 — 모노레포 수준 (10,000 개 파일)
+/// Large: monorepo scale (10,000 files)
 #[test]
 fn perf_large_10000_files_500b() {
     run_scenario("large (10,000 files, 500 B each)", 10_000, 500);

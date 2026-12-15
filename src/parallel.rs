@@ -1,30 +1,30 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 파일 단위 작업을 여러 스레드로 나눠 실행한다.
+//! Runs per-file work on several threads.
 //!
-//! 작은 파일을 하나씩 만들면 파일 시스템과 백신 검사를 기다리는 시간이 대부분이므로, 여러 파일을
-//! 동시에 처리하면 디스크를 더 효율적으로 쓴다. 진행 상황 보고는 스레드별로 등록되므로 결과는
-//! 호출한 스레드에서 받는다.
+//! Creating small files one at a time is dominated by waiting on the file system and antivirus scans,
+//! so handling several files at once uses the disk more efficiently. Progress reporting is registered
+//! per thread, so results are received on the calling thread.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 use std::thread;
 
-/// 동시에 처리할 최대 파일 수. 많으면 하드디스크에서 오히려 느려진다.
+/// Maximum number of files processed at once. More is slower on hard disks.
 const MAX_THREADS: usize = 8;
-/// 이보다 적으면 스레드를 만드는 비용이 더 크다.
+/// Below this, creating threads costs more than it saves.
 const MIN_ITEMS: usize = 32;
-/// 동시에 메모리에 올릴 수 있는 파일 크기의 합. 더 큰 파일은 혼자 처리한다.
+/// Total size of files that may be in memory at once. Larger files are processed alone.
 const MEMORY_BUDGET: u64 = 256 * 1024 * 1024;
-/// 이보다 큰 파일은 메모리에 모두 올리지 않고 작은 버퍼로 나눠 읽는다.
+/// Files larger than this are read in small buffers instead of loaded fully into memory.
 pub(crate) const STREAM_THRESHOLD: u64 = 8 * 1024 * 1024;
-/// 나눠 읽는 파일 하나의 몫. 버퍼는 작지만, 큰 파일을 동시에 많이 읽으면 디스크 헤드가 오가며
-/// 오히려 느려지므로 동시에 4개까지만 읽게 한다.
+/// Share taken by one file read in chunks. The buffer is small, but reading many large files at once
+/// makes the disk head seek back and forth and is slower, so at most 4 are read at once.
 const STREAMED_SHARE: u64 = MEMORY_BUDGET / 4;
 
-/// 크기가 `size` 인 파일을 처리할 때 `for_each` 의 `size` 로 넘길 값.
+/// Value to pass as `size` to `for_each` when processing a file of `size` bytes.
 pub(crate) fn file_weight(size: u64) -> u64 {
     if size > STREAM_THRESHOLD {
         STREAMED_SHARE
@@ -33,8 +33,8 @@ pub(crate) fn file_weight(size: u64) -> u64 {
     }
 }
 
-/// `items` 마다 `work` 를 실행하고, 끝나는 순서대로 호출한 스레드에서 `done` 에 넘긴다.
-/// `size` 는 작업이 메모리에 올릴 크기이며, 동시에 처리하는 합이 `MEMORY_BUDGET` 을 넘지 않는다.
+/// Runs `work` for each of `items` and passes results to `done` on the calling thread in completion order.
+/// `size` is the amount a task loads into memory; the concurrent total never exceeds `MEMORY_BUDGET`.
 pub(crate) fn for_each<T, R>(
     items: &[T],
     size: impl Fn(&T) -> u64 + Sync,
@@ -72,7 +72,7 @@ pub(crate) fn for_each<T, R>(
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(item) = items.get(i) else { break };
                     let reserved = budget.acquire(size(item));
-                    // 작업이 패닉해도 몫을 돌려줘야 다른 스레드가 끝없이 기다리지 않는다.
+                    // The share must be returned even if a task panics, or other threads wait forever.
                     let release = Release(budget, reserved);
                     let result = work(item);
                     drop(release);
@@ -101,8 +101,8 @@ thread_local! {
     static AUTOMATIC: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 현재 스레드가 감시·일정처럼 사용자가 기다리지 않는 작업을 한다고 표시한다. 이런 스레드에서만
-/// 무거운 작업을 백그라운드 모드로 낮춘다. 사용자가 직접 시작한 롤백 같은 작업은 낮추지 않는다.
+/// Marks the current thread as doing work nobody waits on, such as watching or schedules. Only on such
+/// threads is heavy work lowered to background mode. Work started directly, such as a rollback, is not lowered.
 pub fn mark_automatic_thread() {
     AUTOMATIC.with(|automatic| automatic.set(true));
 }
@@ -134,9 +134,9 @@ impl Budget {
     }
 }
 
-/// 무거운 작업을 하는 동안 현재 스레드를 백그라운드 모드로 낮춘다. 사용자가 쓰는 다른 프로그램의
-/// CPU 와 디스크 입출력을 먼저 처리하게 한다. 반환값을 놓으면 원래대로 돌아간다. 이미 낮춘
-/// 스레드에서 다시 호출하면 아무것도 하지 않고, 원래대로 돌리는 것도 바깥 호출이 한다.
+/// Lowers the current thread to background mode during heavy work so CPU and disk I/O of other
+/// programs in use are served first. Dropping the return value restores it. Calling again on an
+/// already lowered thread does nothing, and the outer call does the restore.
 pub(crate) fn background() -> Background {
     if !is_automatic_thread() {
         return Background(false);
@@ -161,14 +161,14 @@ mod sys {
         THREAD_MODE_BACKGROUND_END,
     };
 
-    /// 이미 백그라운드 모드이면 실패하므로 false 를 반환한다.
+    /// Returns false because the call fails if already in background mode.
     pub(super) fn begin_background() -> bool {
-        // SAFETY: GetCurrentThread 는 닫을 필요 없는 의사 핸들을 반환한다.
+        // SAFETY: GetCurrentThread returns a pseudo handle that need not be closed.
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != 0 }
     }
 
     pub(super) fn end_background() {
-        // SAFETY: begin_background 가 성공한 같은 스레드에서만 호출된다.
+        // SAFETY: called only on the same thread where begin_background succeeded.
         unsafe {
             SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
         }

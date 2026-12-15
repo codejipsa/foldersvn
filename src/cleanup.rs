@@ -1,10 +1,10 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 회차 삭제와 저장 공간 관리.
+//! Snapshot deletion and storage space management.
 //!
-//! 여러 회차가 같은 백업 데이터를 함께 쓰므로, 회차를 삭제한 뒤 디스크에 남은 회차를 모두 다시
-//! 읽고 어디에서도 쓰지 않는 데이터만 지운다. 하나라도 읽지 못하면 데이터를 지우지 않는다.
+//! Snapshots share backup data, so after deleting a snapshot every remaining snapshot on disk is
+//! read again and only data used by none of them is deleted. If any cannot be read, no data is deleted.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -21,29 +21,29 @@ use crate::repo::{Repo, checked_target, find_damaged, is_generated};
 use crate::restore::{PendingRestore, RestoreLog};
 use crate::snapshot::ObjectStore;
 
-/// 삭제하면 달라지는 내용. 실행 직전에 다시 계산해, 확인한 것보다 더 잃게 되면 삭제하지 않는다.
+/// What deletion changes. Recomputed right before running; nothing is deleted if more would be lost than reviewed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeletePlan {
-    /// 삭제할 회차. 비어 있으면 쓰지 않는 데이터만 정리한다.
+    /// Snapshots to delete. If empty, only unused data is cleaned up.
     pub ids: BTreeSet<u64>,
-    /// 삭제한 뒤 가장 오래된 정상 회차.
+    /// Oldest intact snapshot after deletion.
     pub base_id: u64,
-    /// 최신 정상 회차. 이 회차와 그 뒤의 손상된 회차는 삭제할 수 없다.
+    /// Latest intact snapshot. It and any damaged snapshots after it cannot be deleted.
     pub latest_id: u64,
-    /// 지울 회차 목록과 백업 데이터의 크기.
+    /// Size of the snapshot lists and backup data to delete.
     pub freed_bytes: u64,
-    /// 남는 회차 중 손상된 회차. 어떤 데이터를 쓰는지 알 수 없으므로, 있으면 회차 목록만 지운다.
+    /// Damaged snapshots among those kept. Their data use is unknown, so if any exist only snapshot lists are deleted.
     pub blocked_by: Vec<u64>,
-    /// 남는 회차와 원본 어디에도 없어 되살릴 수 없게 되는 파일.
+    /// Files found in neither the kept snapshots nor the original, which become unrecoverable.
     pub lost_files: Vec<String>,
-    /// 최신 회차에서 백업 데이터가 손상됐거나 없는 파일.
+    /// Files in the latest snapshot whose backup data is damaged or missing.
     pub damaged: Vec<String>,
-    /// 삭제한 회차가 필요해 쓸 수 없게 되는 되돌리기·다시하기 기록 수.
+    /// Number of undo/redo records that become unusable because they need a deleted snapshot.
     pub lost_undo_steps: usize,
 }
 
 impl DeletePlan {
-    /// 확인한 뒤 새 회차가 생기면 남길 데이터만 늘어나므로 그대로 실행할 수 있다.
+    /// A new snapshot created after review only adds data to keep, so the plan can still run.
     fn is_within(&self, approved: &Self) -> bool {
         self.ids == approved.ids
             && self.base_id == approved.base_id
@@ -59,33 +59,33 @@ impl DeletePlan {
 pub struct DeleteOutcome {
     pub deleted: Vec<u64>,
     pub freed_bytes: u64,
-    /// 지우지 못한 회차나 데이터가 있을 때의 안내.
+    /// Notice shown when some snapshots or data could not be deleted.
     pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StorageUsage {
-    /// 파일 내용. 모든 회차가 함께 쓴다.
+    /// File contents. Shared by all snapshots.
     pub objects: u64,
-    /// 회차 목록과 사본.
+    /// Snapshot lists and copies.
     pub snapshots: u64,
-    /// 탐색기로 볼 수 있는 `latest` 복사본.
+    /// The `latest` copy viewable in Explorer.
     pub mirror: u64,
     pub mirror_enabled: bool,
 }
 
-/// 저장된 회차들이 쓰는 백업 데이터.
+/// Backup data used by saved snapshots.
 struct References {
     hashes: HashSet<String>,
     damaged: Vec<u64>,
 }
 
 impl Repo {
-    /// 원본과 보관소의 파일을 바꾸지 않고, `ids` 를 삭제할 때 달라지는 내용을 계산한다.
+    /// Computes what deleting `ids` changes, without modifying files in the original or the storage folder.
     pub fn plan_delete(&self, ids: &[u64]) -> Result<DeletePlan> {
         self.exclusive(|| {
             let (mut plan, latest) = self.compute_delete_plan(ids.iter().copied().collect())?;
-            // 이전 회차를 지우면 최신 회차가 더 중요해지므로 실제로 복원할 수 있는지 확인한다.
+            // Deleting older snapshots makes the latest one more important, so check that it can actually be restored.
             plan.damaged = find_damaged(&self.objects, &file_list(&latest));
             Ok(plan)
         })
@@ -140,8 +140,8 @@ impl Repo {
         let Some(latest) = latest else {
             bail!("{}", crate::tr!("정상인 회차가 없어 삭제할 수 없습니다.", "There is no healthy snapshot, so nothing can be deleted."));
         };
-        // 최신 정상 회차보다 새로운 손상된 회차를 지우면 그 회차의 데이터까지 정리되므로,
-        // 현재 상태가 새 회차로 저장된 뒤에만 지울 수 있게 한다.
+        // Deleting damaged snapshots newer than the latest intact one also cleans up their data,
+        // so this is allowed only after the current state has been saved as a new snapshot.
         let Some(base_id) = base_id.filter(|_| ids.range(latest.id..).next().is_none()) else {
             bail!("{}", crate::tr!(
                 "최신 정상 회차(#{})와 그 뒤의 회차는 삭제할 수 없습니다.", "The latest healthy snapshot (#{}) and later snapshots cannot be deleted.",
@@ -179,8 +179,8 @@ impl Repo {
         Ok((plan, latest))
     }
 
-    /// `approved` 는 `plan_delete` 의 결과여야 한다. 되살릴 수 없게 되는 파일이나 최신 회차의
-    /// 손상된 파일이 있으면 `accept_loss` 가 true 일 때만 실행한다.
+    /// `approved` must be a result of `plan_delete`. If files would become unrecoverable or the latest
+    /// snapshot has damaged files, runs only when `accept_loss` is true.
     pub fn delete_snapshots(
         &self,
         approved: &DeletePlan,
@@ -194,7 +194,7 @@ impl Repo {
         approved: &DeletePlan,
         accept_loss: bool,
     ) -> Result<DeleteOutcome> {
-        // 최신 회차의 데이터는 확인 화면에서 모두 검사했으므로 다시 읽지 않는다.
+        // The latest snapshot's data was fully checked on the review screen, so it is not read again.
         let (plan, _) = self.compute_delete_plan(approved.ids.clone())?;
         if !plan.is_within(approved) {
             bail!("{}", crate::tr!("확인한 뒤 회차나 파일이 달라져 삭제하지 않았습니다. 내용을 다시 확인하세요.", "Snapshots or files changed after the check, so nothing was deleted. Check the contents again."));
@@ -203,8 +203,8 @@ impl Repo {
             bail!("{}", crate::tr!("되살릴 수 없게 되는 파일이나 손상된 파일이 있어 별도 동의가 필요합니다.", "Some files would become unrecoverable or are damaged, so separate consent is needed."));
         }
 
-        // 회차를 지우기 전에 저장해야 중단돼도 번호를 다시 쓰지 않고, 지워진 데이터를 가리키는
-        // 캐시도 쓰지 않는다.
+        // Saved before deleting snapshots so an interruption does not reuse numbers or leave caches
+        // pointing at deleted data.
         let mut policy = self.policy()?;
         let last_id = self.snapshots.list()?.last().copied().unwrap_or(0);
         policy.last_snapshot_id = policy.last_snapshot_id.max(last_id);
@@ -243,7 +243,7 @@ impl Repo {
         Ok(outcome)
     }
 
-    /// 계획이 아니라 디스크에 실제로 남은 회차를 기준으로 쓰지 않는 데이터를 지운다.
+    /// Deletes unused data based on the snapshots actually left on disk, not on the plan.
     fn remove_unused_objects(&self, outcome: &mut DeleteOutcome) -> Result<()> {
         let references = self.references()?;
         if !references.damaged.is_empty() {
@@ -271,7 +271,7 @@ impl Repo {
         };
         let ids = self.snapshots.list()?;
         if ids.is_empty() {
-            // 보관소 연결이 끊겨도 목록이 비어 보일 수 있다.
+            // The list can also look empty when the storage folder is disconnected.
             bail!("{}", crate::tr!("회차 목록이 비어 있습니다.", "The snapshot list is empty."));
         }
         for id in ids {
@@ -292,8 +292,8 @@ impl Repo {
         })
     }
 
-    /// 탐색기용 `latest` 복사본을 켜거나 끄고, 끄면서 확보한 용량을 반환한다. 회차와 백업
-    /// 데이터는 지우지 않으므로 꺼도 모든 회차를 복원할 수 있다.
+    /// Turns the Explorer `latest` copy on or off, returning the space freed when turned off. Snapshots
+    /// and backup data are kept, so every snapshot can still be restored with it off.
     pub fn set_mirror_enabled(&self, enabled: bool) -> Result<u64> {
         self.exclusive(|| {
             if enabled {
@@ -336,7 +336,7 @@ impl Repo {
             Err(e) => return Err(e).with_context(|| format!("metadata {dir:?}")),
         };
         if exists {
-            // 최신 회차의 목록이 손상됐으면 latest 가 그 회차의 하나뿐인 사본일 수 있다.
+            // If the latest snapshot's list is damaged, latest may be the only copy of that snapshot.
             let newest = self.snapshots.list()?.last().copied();
             match self.snapshots.latest()? {
                 Some(latest) if Some(latest.id) == newest => self.repair_from_mirror(&latest)?,
@@ -369,12 +369,12 @@ impl Repo {
         Ok(freed)
     }
 
-    /// 손상된 백업 데이터를 정상인 `latest` 사본으로 고친다. 하나뿐인 정상 사본을 지우지 않도록
-    /// 고치지 못하면 실패한다.
+    /// Repairs damaged backup data from an intact `latest` copy. Fails if it cannot be repaired,
+    /// so the only intact copy is never deleted.
     fn repair_from_mirror(&self, latest: &Snapshot) -> Result<()> {
         let dir = self.mirror_dir();
         for rel in find_damaged(&self.objects, &file_list(latest)) {
-            // 큰 파일도 메모리에 모두 올리지 않고 해시를 계산하고 저장한다.
+            // Hashes and stores large files without loading them fully into memory.
             let path = checked_target(&dir, &rel)?;
             let hash = match ObjectStore::hash_file(&path) {
                 Ok(hash) => hash,
@@ -411,7 +411,7 @@ fn id_list(ids: &[u64]) -> String {
     ids.join(", ")
 }
 
-/// 지운 크기와 지우지 못한 파일 수를 반환한다.
+/// Returns the size deleted and the number of files that could not be deleted.
 fn remove_files(files: &[(PathBuf, u64)]) -> (u64, usize) {
     let mut amount = Amount {
         total_files: files.len() as u64,

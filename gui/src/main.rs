@@ -48,11 +48,11 @@ struct TaskProgress {
     bytes: u64,
     total_bytes: u64,
     file: String,
-    /// 사용자가 시작하지 않은 작업은 처음부터 작게 표시한다.
+    /// Work not started by the user is shown small from the start.
     background: bool,
 }
 
-/// `work` 의 진행 상황을 화면에 보낸다. 실패하거나 패닉이 나도 종료 이벤트를 보낸다.
+/// Sends the progress of `work` to the UI. Sends the finish event even if it fails or panics.
 fn with_progress<T>(app: &tauri::AppHandle, title: String, work: impl FnOnce() -> T) -> T {
     run_with_progress(app, title, false, work)
 }
@@ -78,11 +78,11 @@ fn run_with_progress<T>(
     let app = app.clone();
     let last = std::cell::Cell::new(None::<(Phase, Instant)>);
     let reporter = move |p: progress::Progress| {
-        // 파일마다 이벤트를 보내면 화면이 느려지므로, 단계가 바뀌거나 끝날 때 외에는 간격을 둔다.
+        // Sending an event per file slows the UI, so events are throttled except when the stage changes or ends.
         let recent = last
             .get()
             .is_some_and(|(phase, at)| phase == p.phase && at.elapsed() < INTERVAL);
-        // 단계의 끝은 파일 이름 없이 보고되므로 건너뛰지 않는다.
+        // The end of a stage is reported without a file name, so it is not skipped.
         if recent && !p.file.is_empty() {
             return;
         }
@@ -128,7 +128,7 @@ fn d_day(from_today: &str, target: &str) -> Option<i64> {
     Some((b - a).num_days())
 }
 
-/// 빈 문자열 → None, 이외 "YYYY-MM-DD" 포맷 검증. 포맷 오류 시 Err.
+/// Empty string -> None, otherwise validates the "YYYY-MM-DD" format. Err on a format error.
 fn normalize_date_input(s: Option<String>) -> Result<Option<String>, String> {
     match s {
         None => Ok(None),
@@ -154,19 +154,19 @@ struct ProjectInfo {
     snapshot_count: usize,
     last_snapshot_time: Option<String>,
     pending_changes: Option<usize>,
-    /// `.foldersvn-link` 는 있는데 대상 중앙 저장소에 해당 UUID 폴더가 없는 상태.
-    /// (보관소를 교체한 뒤 새 보관소에 이 프로젝트가 없을 때 발생)
+    /// `.foldersvn-link` exists but the target central storage has no folder for that UUID.
+    /// (Occurs when the storage folder is replaced and the new one does not contain this project.)
     #[serde(default)]
     link_missing: bool,
-    /// 최초 확정 전이라 자동 백업이 꺼진 상태.
+    /// Automatic backup is off because the initial confirmation has not been made.
     awaiting_baseline: bool,
-    /// 중간에 멈춘 롤백이 있어 이어서 하거나 롤백 전으로 되돌려야 하는 상태.
+    /// A rollback stopped partway and must be resumed or rolled back to the state before it.
     restore_pending: bool,
-    /// 앱을 켤 때 꺼져 있던 동안의 변경을 확인하는지.
+    /// Whether changes made while the app was closed are checked at startup.
     startup_check: bool,
 }
 
-/// display_name 이 설정되어 있으면 그 값, 아니면 folder_name.
+/// display_name if set, otherwise folder_name.
 fn project_display_name(repo: &Repo, folder_name: &str) -> String {
     repo.config
         .display_name
@@ -184,13 +184,13 @@ struct SnapshotSummary {
     created: usize,
     modified: usize,
     deleted: usize,
-    /// 추가되거나 삭제된 폴더 수.
+    /// Number of folders added or deleted.
     folders: usize,
-    /// 남아 있는 가장 오래된 정상 회차.
+    /// Oldest intact snapshot that remains.
     is_base: bool,
     agent: Option<String>,
     cost_usd: Option<f64>,
-    /// 회차 목록과 사본이 모두 손상된 원인. 값이 있으면 번호 외의 정보는 비어 있다.
+    /// Cause of damage when both the snapshot list and its copy are damaged. If set, all fields other than the number are empty.
     damaged: Option<String>,
 }
 
@@ -212,15 +212,15 @@ struct FileEntry {
     hash: String,
 }
 
-// ────────────── 회차 요약 캐시 ──────────────
+// ────────────── Snapshot summary cache ──────────────
 
-/// 변경 수.
+/// Number of changes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Counts {
     created: usize,
     modified: usize,
     deleted: usize,
-    /// 추가되거나 삭제된 폴더 수.
+    /// Number of folders added or deleted.
     folders: usize,
 }
 
@@ -235,14 +235,14 @@ impl Counts {
     }
 }
 
-/// 목록과 달력에 필요한 회차 정보. 파일 목록은 담지 않는다.
+/// Snapshot information needed by the list and the calendar. Does not hold the file list.
 #[derive(Debug)]
 struct SnapInfo {
     timestamp: chrono::DateTime<Local>,
     note: String,
     parent: Option<u64>,
     file_count: usize,
-    /// 회차 파일에 저장된 변경 수(`parent` 와 비교한 값).
+    /// Number of changes stored in the snapshot file (compared with `parent`).
     counts: Counts,
     agent: Option<String>,
     cost_usd: Option<f64>,
@@ -265,16 +265,16 @@ impl SnapInfo {
 #[derive(Debug, Clone)]
 enum SnapEntry {
     Valid(Arc<SnapInfo>),
-    /// 본 파일과 사본이 모두 손상된 원인.
+    /// Cause of damage when both the main file and its copy are damaged.
     Damaged(String),
-    /// 파일이 잠겼거나 연결이 끊겨 지금은 읽지 못한 원인. 캐시에 넣지 않는다.
+    /// Cause of a read failure because the file is locked or the connection is lost. Not cached.
     Unreadable(String),
 }
 
-/// 회차 파일의 크기와 수정 시각.
+/// Size and modification time of the snapshot file.
 type FileStamp = (u64, Option<std::time::SystemTime>);
 
-/// 본 파일이 없으면 사본의 크기와 수정 시각.
+/// Size and modification time of the copy when the main file is missing.
 fn snapshot_file_stamp(dir: &Path, id: u64) -> Option<FileStamp> {
     [format!("{id:08}.json"), format!("{id:08}.json.bak")]
         .iter()
@@ -289,19 +289,19 @@ struct CachedSnap {
 
 #[derive(Default)]
 struct StoreSummaries {
-    /// 캐시를 채울 때의 `BackupPolicy::objects_generation`. None 이면 캐시하지 않는다.
+    /// `BackupPolicy::objects_generation` at the time the cache was filled. None means no caching.
     generation: Option<u64>,
     snaps: BTreeMap<u64, CachedSnap>,
-    /// 저장된 비교 대상 대신 남은 직전 회차와 비교한 변경 수. 키는 (회차, 비교한 회차).
+    /// Change counts against the remaining previous snapshot instead of the stored comparison target. Key is (snapshot, compared snapshot).
     rebased: BTreeMap<(u64, u64), Counts>,
 }
 
-/// 회차 요약 캐시. 키는 회차 폴더. 회차 파일은 저장한 뒤 바뀌지 않으므로 번호와 파일 크기·수정
-/// 시각이 같으면 다시 읽지 않는다. 회차를 지우거나 최초 확정으로 다시 쓰면 세대가 바뀌어 그
-/// 폴더의 캐시를 모두 버린다.
+/// Snapshot summary cache. Key is the snapshot folder. Snapshot files do not change once saved, so they are not reread while the number and file size and
+/// modification time stay the same. Deleting snapshots or rewriting them on initial confirmation changes the generation and drops the whole cache
+/// for that folder.
 struct SummaryCache {
     stores: Mutex<BTreeMap<PathBuf, StoreSummaries>>,
-    /// 회차 파일을 실제로 읽은 횟수.
+    /// Number of times snapshot files were actually read.
     parses: AtomicU64,
 }
 
@@ -319,7 +319,7 @@ impl SummaryCache {
         self.stores.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 세대가 바뀌었으면 비우고, 없어진 회차를 뺀다.
+    /// Clears the cache if the generation changed, and drops snapshots that no longer exist.
     fn prune(&self, dir: &Path, generation: Option<u64>, ids: &[u64]) {
         let mut stores = self.lock();
         let cached = stores.entry(dir.to_path_buf()).or_default();
@@ -333,7 +333,7 @@ impl SummaryCache {
     }
 
     fn entry(&self, dir: &Path, store: &SnapshotStore, generation: Option<u64>, id: u64) -> SnapEntry {
-        // 읽기 전에 시각을 잰다. 그 사이 파일이 바뀌면 다음에 시각이 달라 다시 읽는다.
+        // Take the timestamp before reading. If the file changes meanwhile, the timestamp differs next time and it is read again.
         let stamp = snapshot_file_stamp(dir, id);
         if generation.is_some()
             && let Some(stamp) = stamp
@@ -364,7 +364,7 @@ impl SummaryCache {
         entry
     }
 
-    /// 모든 회차를 번호순으로.
+    /// All snapshots in number order.
     fn entries(
         &self,
         dir: &Path,
@@ -376,7 +376,7 @@ impl SummaryCache {
         Ok(ids.iter().map(|&id| (id, self.entry(dir, store, generation, id))).collect())
     }
 
-    /// 회차 수와 손상되지 않은 가장 최근 회차. 최근 회차부터 필요한 만큼만 읽는다.
+    /// Snapshot count and the most recent intact snapshot. Reads only as many recent snapshots as needed.
     fn latest(
         &self,
         dir: &Path,
@@ -395,7 +395,7 @@ impl SummaryCache {
         Ok((ids.len(), None))
     }
 
-    /// `id` 를 `base` 와 비교한 변경 수. 두 회차의 파일 목록을 모두 읽어야 하므로 결과를 보관한다.
+    /// Change count of `id` compared with `base`. Both snapshots' file lists must be read, so the result is cached.
     fn rebased(
         &self,
         dir: &Path,
@@ -425,13 +425,13 @@ impl SummaryCache {
         Ok(counts)
     }
 
-    /// `keep` 에 없는 회차 폴더의 캐시를 버린다.
+    /// Discards the cache of snapshot folders not in `keep`.
     fn retain_dirs(&self, keep: &BTreeSet<PathBuf>) {
         self.lock().retain(|dir, _| keep.contains(dir));
     }
 }
 
-/// 2026-12-03: 회차 `id` 에서 바뀐 파일 수. 저장한 직후 알림에 쓰며, 읽은 결과는 회차 목록 캐시에 남는다.
+/// 2026-12-03: Number of files changed in snapshot `id`. Used by the notification right after saving; the result stays in the snapshot list cache.
 fn changed_files(repo: &Repo, id: u64) -> Option<usize> {
     let (dir, generation) = summary_source(repo);
     match SUMMARIES.entry(&dir, &repo.snapshots, generation, id) {
@@ -440,7 +440,7 @@ fn changed_files(repo: &Repo, id: u64) -> Option<usize> {
     }
 }
 
-/// 저장소의 회차 폴더와 캐시 세대. 설정을 읽지 못하면 캐시하지 않는다.
+/// Snapshot folders and cache generation of the storage folder. Not cached if the settings cannot be read.
 fn summary_source(repo: &Repo) -> (PathBuf, Option<u64>) {
     (
         repo.storage_root().join("snapshots"),
@@ -448,13 +448,13 @@ fn summary_source(repo: &Repo) -> (PathBuf, Option<u64>) {
     )
 }
 
-/// 저장소의 모든 회차 요약. 같은 회차는 다시 읽지 않는다.
+/// Summaries of all snapshots in the storage folder. A snapshot already read is not read again.
 fn repo_snapshot_entries(repo: &Repo) -> anyhow::Result<Vec<(u64, SnapEntry)>> {
     let (dir, generation) = summary_source(repo);
     SUMMARIES.entries(&dir, &repo.snapshots, generation)
 }
 
-/// 손상되지 않은 회차만.
+/// Intact snapshots only.
 fn valid_snapshots(repo: &Repo) -> Vec<(u64, Arc<SnapInfo>)> {
     repo_snapshot_entries(repo)
         .unwrap_or_default()
@@ -484,8 +484,8 @@ fn damaged_summary(id: u64, reason: String) -> SnapshotSummary {
     }
 }
 
-/// 최신순 회차 목록. 손상된 회차가 있어도 나머지를 보여준다. 비교하던 회차가 삭제됐거나
-/// 손상됐으면 저장된 변경 수 대신 `rebase(회차, 남은 직전 회차)` 로 다시 센다.
+/// Snapshot list, newest first. Shows the rest even if some snapshots are corrupted. If the snapshot
+/// compared against was deleted or corrupted, recounts with `rebase(snapshot, previous remaining snapshot)`.
 fn summarize_entries(
     entries: Vec<(u64, SnapEntry)>,
     mut rebase: impl FnMut(u64, u64) -> anyhow::Result<Counts>,
@@ -525,7 +525,7 @@ fn summarize_entries(
     Ok(out)
 }
 
-/// 저장소의 회차 목록. 요약 캐시를 쓴다.
+/// Snapshot list of the storage folder, using the summary cache.
 fn summarize_repo(repo: &Repo) -> anyhow::Result<Vec<SnapshotSummary>> {
     let (dir, generation) = summary_source(repo);
     let entries = SUMMARIES.entries(&dir, &repo.snapshots, generation)?;
@@ -534,7 +534,7 @@ fn summarize_repo(repo: &Repo) -> anyhow::Result<Vec<SnapshotSummary>> {
     })
 }
 
-/// 캐시 없이 회차 목록을 만든다. 회차 폴더 위치를 알 수 없는 저장소에 쓴다.
+/// Builds the snapshot list without the cache. Used for storage whose snapshot folder location is unknown.
 fn summarize_snapshots(store: &SnapshotStore) -> anyhow::Result<Vec<SnapshotSummary>> {
     let mut entries = Vec::new();
     for id in store.list()? {
@@ -551,7 +551,7 @@ fn summarize_snapshots(store: &SnapshotStore) -> anyhow::Result<Vec<SnapshotSumm
     })
 }
 
-/// `dirs` 에 이 프로젝트의 회차 폴더를 넣는다.
+/// Adds this project's snapshot folders to `dirs`.
 fn project_info(path: &PathBuf, dirs: &mut BTreeSet<PathBuf>) -> anyhow::Result<ProjectInfo> {
     let folder_name = path
         .file_name()
@@ -563,7 +563,7 @@ fn project_info(path: &PathBuf, dirs: &mut BTreeSet<PathBuf>) -> anyhow::Result<
     let has_legacy = path.join(FOLDERSVN_DIR).exists();
     let has_link = ProjectLink::path_in(path).exists();
 
-    // 중앙 모드인데 대상 폴더가 없으면 "끊김"
+    // Central mode with a missing target folder means "disconnected"
     if has_link {
         if let Ok(Some(link)) = ProjectLink::load(path) {
             let storage = central::project_dir(&link.central_root, &link.project_id);
@@ -631,19 +631,19 @@ fn project_info(path: &PathBuf, dirs: &mut BTreeSet<PathBuf>) -> anyhow::Result<
         display_name,
         snapshot_count: count,
         last_snapshot_time: last_time,
-        // 파일을 모두 읽어야 하므로 목록을 먼저 보여주고 `get_pending_changes` 로 따로 센다.
+        // Counting reads every file, so the list is shown first and `get_pending_changes` counts separately.
         pending_changes: None,
         link_missing: false,
-        // 설정을 읽지 못하면 백업이 실패하므로 백업 실패로 표시된다.
+        // If the settings cannot be read the backup fails, so it shows as a backup failure.
         awaiting_baseline: repo.policy().is_ok_and(|p| p.awaiting_baseline),
-        // 기록을 읽지 못해도 롤백을 막으므로 멈춘 것으로 표시한다.
+        // An unreadable record also blocks rollback, so it is shown as stalled.
         restore_pending: !matches!(PendingRestore::load(repo.storage_root()), Ok(None)),
         startup_check: repo.policy().map_or(true, |p| !p.skip_startup_check),
     })
 }
 
-/// 최신 회차 이후 달라진 파일과 폴더 수. 처음 셀 때는 파일을 모두 읽으므로 `first` 면 작게 진행
-/// 상황을 표시한다. 그다음부터는 바뀐 파일만 읽어 빠르므로 표시하지 않는다.
+/// Number of files and folders changed since the latest snapshot. The first count reads every file, so with
+/// `first` a small progress indicator is shown. Later counts read only changed files and show none.
 #[tauri::command(async)]
 fn get_pending_changes(
     app: tauri::AppHandle,
@@ -651,7 +651,7 @@ fn get_pending_changes(
     project_path: String,
     first: bool,
 ) -> Result<usize, String> {
-    // 세는 동안 확인 기록(status_cache)을 저장소에 쓴다.
+    // Writes the check record (status_cache) to the storage folder while counting.
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path)
         .map_err(|e| foldersvn::tr!("저장소를 열지 못해 변경 사항을 확인하지 못했습니다.\n{e:#}", "Could not open the repository, so changes were not checked.\n{e:#}"))?;
@@ -692,7 +692,7 @@ fn list_projects() -> Result<Vec<ProjectInfo>, String> {
         });
         infos.push(info);
     }
-    // 등록 해제했거나 저장소를 바꾼 프로젝트의 회차 요약은 버린다.
+    // Drops snapshot summaries of projects that were unregistered or moved to another storage folder.
     SUMMARIES.retain_dirs(&dirs);
     Ok(infos)
 }
@@ -708,7 +708,7 @@ async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
     rx.await.ok().flatten()
 }
 
-/// 2026-12-10: 등록하려는 폴더가 예전에 쓰던 보관소 이력.
+/// 2026-12-10: Storage folder history the folder being registered used before.
 #[derive(Serialize)]
 struct PreviousHistory {
     id: String,
@@ -718,7 +718,7 @@ struct PreviousHistory {
     last_time: Option<String>,
 }
 
-/// 2026-12-10: 연결 파일 없이 다시 등록하는 폴더에 이어갈 수 있는 보관소 이력을 찾는다.
+/// 2026-12-10: Finds storage folder history that a folder re-registered without a link file can continue from.
 #[tauri::command(async)]
 fn find_previous_history(path: String) -> Result<Vec<PreviousHistory>, String> {
     let canon = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
@@ -764,16 +764,16 @@ fn register_project(
     let _task = watchers.begin_task()?;
     let canon = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
 
-    // 보관소가 프로젝트 안에 있으면 스냅샷이 보관소까지 저장하고, 그 변경이 다시 감지된다.
-    // 명령줄 등록과 같은 검사를 쓴다.
+    // If the storage folder is inside the project, snapshots include the storage folder and its changes are detected again.
+    // Uses the same check as command-line registration.
     foldersvn::central::check_project_location(&canon).map_err(|e| format!("{e:#}"))?;
 
-    // 중앙 저장소가 지정되어 있고 이 폴더가 아직 초기화 전이면 중앙 모드로 신규 생성.
+    // If central storage is set and this folder is not initialized yet, create it in central mode.
     let has_legacy = canon.join(FOLDERSVN_DIR).exists();
     let has_link = ProjectLink::path_in(&canon).exists();
     let continuing = continue_id.is_some();
     if let (false, false, Some(id)) = (has_legacy, has_link, continue_id) {
-        // 2026-12-10: 고른 이력이 지금도 이어갈 수 있는 후보인지 다시 확인한 뒤 연결 파일만 만든다.
+        // 2026-12-10: Recheck that the chosen history is still a valid candidate to continue, then create only the link file.
         let root = configured_root()?.ok_or_else(|| lang::pick("보관소가 정해져 있지 않습니다.", "No storage folder is set.").to_string())?;
         let registered = Registry::load().map_err(|e| e.to_string())?.projects;
         let found = central::previous_histories(&canon, &root, &registered).map_err(|e| format!("{e:#}"))?;
@@ -801,7 +801,7 @@ fn register_project(
     let mut reg = Registry::load().map_err(|e| e.to_string())?;
     reg.add(&canon).map_err(|e| e.to_string())?;
 
-    // 등록 시 첫 스냅샷 자동 생성 (파일이 있으면)
+    // Create the first snapshot on registration (if there are files)
     let first = Repo::open(&canon).and_then(|repo| {
         with_progress(&app, task_title(&path, lang::pick("첫 스냅샷", "First snapshot")), || {
             repo.create_auto_snapshot(if continuing { "다시 등록 스냅샷" } else { "초기 등록 스냅샷" })
@@ -813,13 +813,13 @@ fn register_project(
     project_info(&canon, &mut BTreeSet::new()).map_err(|e| e.to_string())
 }
 
-/// 백업 데이터까지 지울 때 보여줄 내용: 용량, 회차 수, 중요 표시.
+/// Shown before deleting backup data as well: size, snapshot count, important marks.
 #[tauri::command(async)]
 fn get_removal_info(path: String) -> Result<foldersvn::remove::RemovalPlan, String> {
     foldersvn::remove::plan_removal(Path::new(&path)).map_err(|e| format!("{e:#}"))
 }
 
-/// `delete_data` 가 true 면 백업 데이터와 연결 파일도 지운다. 지우지 못하면 등록을 되살린다.
+/// If `delete_data` is true, also deletes backup data and the link file. Restores the registration if deletion fails.
 #[tauri::command(async)]
 fn unregister_project(
     app: tauri::AppHandle,
@@ -837,7 +837,7 @@ fn unregister_project(
         watchers.sync(&app);
         return Ok(None);
     }
-    // 진행 중인 스냅샷·복원이 끝난 뒤 지운다. 지울 위치는 화면에서 받지 않고 여기서 다시 계산한다.
+    // Deletes after the running snapshot or restore finishes. The location to delete is recomputed here, not taken from the UI.
     let operations = watchers.lock_operations(&app)?;
     let plan = foldersvn::remove::plan_removal(Path::new(&path)).map_err(|e| format!("{e:#}"))?;
     let mut reg = Registry::load().map_err(|e| e.to_string())?;
@@ -846,14 +846,14 @@ fn unregister_project(
     let title = task_title(&path, lang::pick("백업 데이터 삭제", "Delete backup data"));
     match with_progress(&app, title, || foldersvn::remove::remove_storage(&plan)) {
         Ok(outcome) => {
-            // 프로젝트에 붙인 색도 지운다. 같은 폴더를 다시 등록하면 새로 고른다.
+            // Also removes the color assigned to the project. Registering the same folder again picks a new one.
             let mut colors = load_project_colors();
             let before = colors.len();
             colors.retain(|key, _| key != &path && Path::new(key) != plan.project_root);
             if colors.len() != before {
                 let _ = save_project_colors(&colors);
             }
-            // 2026-12-04: 단계 표시도 같이 지운다.
+            // 2026-12-04: Also removes the stage label.
             let mut stages = load_project_stages();
             let before = stages.len();
             stages.retain(|key, _| key != &path && Path::new(key) != plan.project_root);
@@ -873,14 +873,14 @@ fn unregister_project(
     }
 }
 
-// ────────────── 2026-12-03: 원본소스 이관 ──────────────
+// ────────────── 2026-12-03: Original source move ──────────────
 
-/// 2026-12-03: 중단된 이관을 시작할 때 마무리하기 위한 기록 위치.
+/// 2026-12-03: Location of the record used to finish an interrupted move at startup.
 fn source_move_journal() -> anyhow::Result<PathBuf> {
     Ok(CentralConfig::appdata_dir()?.join("source_move.json"))
 }
 
-/// 2026-12-03: 결과는 윈도우 알림으로 알린다. 창이 뜨기 전이라 화면으로 보낼 곳이 없다.
+/// 2026-12-03: Results are reported through Windows notifications. The window is not open yet, so there is no UI to send them to.
 fn recover_source_move() {
     let Ok(journal) = source_move_journal() else { return };
     if !journal.exists() {
@@ -898,7 +898,7 @@ fn recover_source_move() {
     }
 }
 
-/// 2026-12-03: 옮길 위치는 `dest_parent` 아래 같은 폴더 이름이다. 확인 창에 보여줄 내용만 계산한다.
+/// 2026-12-03: The destination is the same folder name under `dest_parent`. Computes only what the confirmation dialog shows.
 #[tauri::command(async)]
 fn plan_source_move(path: String, dest_parent: String) -> Result<foldersvn::source_move::SourceMovePlan, String> {
     let registered = Registry::load().map_err(|e| format!("{e:#}"))?.projects;
@@ -910,13 +910,13 @@ fn plan_source_move(path: String, dest_parent: String) -> Result<foldersvn::sour
 #[derive(Serialize)]
 struct SourceMoveResult {
     path: String,
-    /// 2026-12-03: 지우지 못한 옛 폴더. 다음에 켤 때 다시 지운다.
+    /// 2026-12-03: Old folder that could not be deleted. Deleted again at the next startup.
     leftover: Option<String>,
     warnings: Vec<String>,
 }
 
-/// 2026-12-03: 원본 폴더를 옮기고 등록 목록·보관소 메타·프로젝트 색을 새 경로로 바꾼다. 회차와 메모는 그대로 이어진다.
-/// 옮길 위치는 화면에서 받은 계획을 쓰지 않고 다시 계산한다.
+/// 2026-12-03: Moves the original folder and updates the registry, storage folder metadata and project color to the new path. Snapshots and notes carry over.
+/// The destination is recomputed instead of using the plan received from the UI.
 #[tauri::command(async)]
 fn move_project_source(
     app: tauri::AppHandle,
@@ -932,7 +932,7 @@ fn move_project_source(
         .map_err(|e| format!("{e:#}"))?;
     let journal = source_move_journal().map_err(|e| format!("{e:#}"))?;
 
-    // 2026-12-03: 감시 중인 폴더는 윈도우에서 이름을 바꿀 수 없으므로 감시를 먼저 멈춘다.
+    // 2026-12-03: Windows cannot rename a watched folder, so stop watching first.
     watchers.stop_watching(&plan.src);
     let src = plan.src.clone();
     let result = with_progress(&app, task_title(&path, lang::pick("원본소스 이관", "Move source folder")), || {
@@ -946,7 +946,7 @@ fn move_project_source(
     let outcome = result.map_err(|e| format!("{e:#}"))?;
 
     let mut warnings = Vec::new();
-    // 2026-12-03: 보관소 메타의 원래 경로는 보관소 이동·재연결에서 연결 파일을 찾을 때 쓴다.
+    // 2026-12-03: The original path in the storage metadata is used to find the link file when moving or reconnecting storage.
     let meta = ProjectLink::load(&plan.dest).and_then(|link| match link {
         Some(link) => {
             let mut meta = CentralProjectMeta::load(&link.central_root, &link.project_id)?;
@@ -987,7 +987,7 @@ fn list_snapshots(project_path: String) -> Result<Vec<SnapshotSummary>, String> 
         .map_err(|e| format!("{e:#}"))
 }
 
-/// `base_id` 가 없으면 손상되지 않은 직전 회차와 비교한다.
+/// Without `base_id`, compares with the previous intact snapshot.
 #[tauri::command(async)]
 fn compare_snapshots(
     project_path: String,
@@ -1081,7 +1081,7 @@ fn plan_baseline(project_path: String, excluded: Vec<String>) -> Result<Baseline
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 화면에서 확인한 `plan` 과 실행 직전의 상태가 다르면 코어에서 거부한다.
+/// The core rejects the request if the state just before execution differs from the `plan` confirmed in the UI.
 #[tauri::command(async)]
 fn confirm_baseline(
     app: tauri::AppHandle,
@@ -1096,7 +1096,7 @@ fn confirm_baseline(
         repo.confirm_baseline(&plan, discard_missing)
     })
     .map_err(|e| format!("{e:#}"))?;
-    // 첫 스냅샷 이후의 변경을 바로 저장한다.
+    // Save changes made after the first snapshot immediately.
     watchers.request_check(Path::new(&project_path));
     Ok(outcome)
 }
@@ -1122,7 +1122,7 @@ fn restore_pending_message() -> &'static str {
     )
 }
 
-/// 멈춘 롤백이 있으면 거부한다. 기록을 읽지 못하면 상태를 알 수 없으므로 그 오류를 반환한다.
+/// Refuses if a rollback is stalled. If the record cannot be read the state is unknown, so that error is returned.
 fn refuse_pending_restore(repo: &Repo) -> Result<(), String> {
     match PendingRestore::load(repo.storage_root()) {
         Ok(None) => Ok(()),
@@ -1131,7 +1131,7 @@ fn refuse_pending_restore(repo: &Repo) -> Result<(), String> {
     }
 }
 
-// ────────────── 메모 · 중요 표시 ──────────────
+// ────────────── Notes · important marks ──────────────
 
 #[derive(Serialize)]
 struct Annotations {
@@ -1197,7 +1197,7 @@ fn set_snapshot_note(
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 앞으로 백업에서 뺀다. 이미 저장된 회차와 원본은 바꾸지 않는다.
+/// Excludes it from future backups. Existing snapshots and originals are unchanged.
 #[tauri::command(async)]
 fn add_exclusion(
     watchers: tauri::State<'_, Watchers>,
@@ -1208,7 +1208,7 @@ fn add_exclusion(
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
     refuse_pending_restore(&repo)?;
     let add = || -> anyhow::Result<()> {
-        // 이 경로 안에 둔 예외와 제외는 없애 경로 전체를 뺀다.
+        // Remove exceptions and excludes under this path so the whole path is excluded.
         let key = path.replace('\\', "/").to_lowercase();
         let mut excluded: Vec<String> = repo
             .policy()?
@@ -1227,23 +1227,23 @@ fn add_exclusion(
     Ok(())
 }
 
-// ────────────── 앱 잠금 ──────────────
+// ────────────── App lock ──────────────
 
-/// 잘못 입력해도 기다리지 않고 다시 입력할 수 있는 횟수.
+/// Number of wrong entries allowed before a wait is imposed.
 const LOCK_FREE_TRIES: u32 = 5;
 
 struct AppLock {
     locked: AtomicBool,
-    /// 연속으로 틀린 횟수와 다시 입력할 수 있는 시각. 짧게만 잡으므로 상태 조회가 기다리지 않는다.
+    /// Consecutive failure count and the time when entry is allowed again. Held briefly so status queries do not wait.
     failures: Mutex<(u32, Option<Instant>)>,
-    /// 번호 확인을 한 번에 하나만 한다. 대기 확인, 번호 확인, 횟수 증가를 이 잠금 안에서 하므로
-    /// 동시에 보낸 입력이 대기 시간을 건너뛸 수 없다.
+    /// Only one PIN check runs at a time. The wait check, PIN check and counter increment happen under this lock,
+    /// so concurrent entries cannot skip the wait.
     attempt: Mutex<()>,
 }
 
 impl AppLock {
     fn new() -> Self {
-        // 잠금 설정을 읽지 못하면 잠근 채로 시작해 원인을 알린다.
+        // If the lock settings cannot be read, start locked and report the cause.
         let locked = lock_dir()
             .and_then(|dir| LockSettings::load(&dir))
             .map_or(true, |s| s.enabled);
@@ -1274,9 +1274,9 @@ struct LockStatus {
     has_pin: bool,
     idle_minutes: u32,
     locked: bool,
-    /// 다시 입력하기까지 남은 초.
+    /// Seconds remaining until entry is allowed again.
     wait_seconds: u64,
-    /// 잠금 설정 파일 위치. 번호를 잊었을 때 안내한다.
+    /// Location of the lock settings file. Shown as guidance when the PIN is forgotten.
     file: String,
 }
 
@@ -1305,9 +1305,9 @@ fn unlock_app(state: tauri::State<'_, AppLock>, pin: String) -> Result<(), Strin
     let settings = lock_dir()
         .and_then(|dir| LockSettings::load(&dir))
         .map_err(|e| format!("{e:#}"))?;
-    // 대기 확인, 번호 확인, 횟수 증가를 `attempt` 안에서 차례로 한다. 나누면 동시에 보낸 입력이
-    // 모두 대기 확인을 통과해 기다리지 않고 여러 번 시도할 수 있다. 번호 확인은 오래 걸리므로
-    // `failures` 는 잡지 않아 상태 조회가 기다리지 않게 한다.
+    // The wait check, PIN check and counter increment run in order inside `attempt`. If split, concurrent entries
+    // could all pass the wait check and retry several times without waiting. The PIN check is slow, so
+    // `failures` is not held during it and status queries do not wait.
     let _attempt = state.attempt.lock().unwrap_or_else(|e| e.into_inner());
     let waiting = state.failures.lock().unwrap_or_else(|e| e.into_inner()).1;
     if let Some(until) = waiting {
@@ -1332,7 +1332,7 @@ fn unlock_app(state: tauri::State<'_, AppLock>, pin: String) -> Result<(), Strin
     Err(foldersvn::tr!("번호가 맞지 않습니다. ({}/{LOCK_FREE_TRIES})", "Wrong PIN. ({}/{LOCK_FREE_TRIES})", failures.0))
 }
 
-/// 연속으로 `failures` 번 틀린 뒤 기다릴 초. 틀릴수록 오래 기다리게 한다.
+/// Seconds to wait after `failures` consecutive failures. The wait grows with each failure.
 fn lock_wait_seconds(failures: u32) -> Option<u64> {
     (failures >= LOCK_FREE_TRIES).then(|| 30 * u64::from(failures - LOCK_FREE_TRIES + 1))
 }
@@ -1342,7 +1342,7 @@ fn lock_app(app: tauri::AppHandle, state: tauri::State<'_, AppLock>) {
     state.lock(&app);
 }
 
-/// 번호를 정하거나 바꾼다. 이미 번호가 있으면 지금 번호가 필요하다.
+/// Sets or changes the PIN. If a PIN is already set, the current PIN is required.
 #[tauri::command(async)]
 fn set_lock_pin(current: Option<String>, pin: String) -> Result<(), String> {
     let change = || -> anyhow::Result<()> {
@@ -1396,7 +1396,7 @@ fn plan_delete_snapshots(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 화면에서 확인한 `plan` 보다 더 잃게 되면 코어에서 거부한다.
+/// The core rejects the request if more would be lost than the `plan` confirmed in the UI.
 #[tauri::command(async)]
 fn delete_snapshots(
     app: tauri::AppHandle,
@@ -1413,7 +1413,7 @@ fn delete_snapshots(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 회차의 설명과 메모를 JSON 파일로 저장한다. 저장할 위치는 사용자가 고르며, 취소하면 None.
+/// Saves snapshot descriptions and notes to a JSON file. The location is chosen in a dialog; None if cancelled.
 #[tauri::command]
 async fn export_snapshot_notes(
     app: tauri::AppHandle,
@@ -1449,7 +1449,7 @@ async fn export_snapshot_notes(
     Ok(Some(target.display().to_string()))
 }
 
-/// 끄면서 확보한 용량을 반환한다.
+/// Returns the space freed when turning it off.
 #[tauri::command(async)]
 fn set_mirror_enabled(
     app: tauri::AppHandle,
@@ -1511,7 +1511,7 @@ fn redo_restore(
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 중간에 멈춘 롤백을 처음 목표대로 끝낸다.
+/// Finishes a stopped rollback toward its original target.
 #[tauri::command(async)]
 fn resume_restore(
     app: tauri::AppHandle,
@@ -1526,7 +1526,7 @@ fn resume_restore(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 중간에 멈춘 롤백을 취소하고 롤백하기 직전 상태로 되돌린다.
+/// Cancels a stalled rollback and returns to the state right before the rollback.
 #[tauri::command(async)]
 fn cancel_restore(
     app: tauri::AppHandle,
@@ -1554,7 +1554,7 @@ fn rollback_snapshot(
         let outcome = repo
             .rollback_with_autosave(snapshot_id)
             .map_err(|e| format!("{e:#}"))?;
-        // 롤백 이후에도 스냅샷을 하나 더 남겨 "되돌린 지점"을 이력에 남김
+        // Take one more snapshot after the rollback to record the "rolled back to" point in history
         let saved = repo.create_snapshot_if_changed(format!("롤백 → 스냅샷 #{snapshot_id}"));
         watchers.report_backup(&app, Path::new(&project_path), &saved);
         Ok(outcome)
@@ -1575,7 +1575,7 @@ fn rollback_selected_snapshot(
         let outcome = repo
             .rollback_selected_with_autosave(snapshot_id, paths)
             .map_err(|e| format!("{e:#}"))?;
-        // 선택 복원 이후에도 이력용 스냅샷 하나 더 — 작업 흔적 남김
+        // After a selective restore, saves one more snapshot for history to record the operation.
         let saved = repo.create_snapshot_if_changed(format!(
             "선택 복원 → 스냅샷 #{snapshot_id} 일부 파일"
         ));
@@ -1584,7 +1584,7 @@ fn rollback_selected_snapshot(
     }))
 }
 
-// ────────────── 복원 방지 (guard) ──────────────
+// ────────────── Restore guard ──────────────
 
 #[tauri::command(async)]
 fn list_guards(project_path: String) -> Result<Vec<foldersvn::guard::GuardEntry>, String> {
@@ -1603,7 +1603,7 @@ fn add_guard(
 ) -> Result<(), String> {
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    // 멈춘 롤백은 저장해 둔 목록으로 이어서 하므로, 그사이 목록이 바뀌면 결과가 달라진다.
+    // A stalled rollback resumes from the saved list, so a change to the list in between changes the result.
     refuse_pending_restore(&repo)?;
     let mut g = foldersvn::guard::GuardList::load(repo.storage_root()).map_err(|e| e.to_string())?;
     match kind.as_str() {
@@ -1657,10 +1657,10 @@ fn load_blob_string(repo: &Repo, hash: &str) -> Option<String> {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// 내용 비교를 표시할 최대 파일 크기. 큰 파일을 통째로 비교하면 화면이 멈춘다.
+/// Maximum file size for content diffs. Diffing a large file in one piece freezes the UI.
 const MAX_DIFF_BYTES: u64 = 2 * 1024 * 1024;
 
-/// `base_id` 가 없으면 손상되지 않은 직전 회차와 비교한다.
+/// Without `base_id`, compares with the previous intact snapshot.
 #[tauri::command(async)]
 fn get_file_diff(
     project_path: String,
@@ -1741,7 +1741,7 @@ fn get_file_diff(
     })
 }
 
-/// 탐색기는 `\\?\` 로 시작하는 경로를 읽지 못하므로 일반 경로로 바꾼다.
+/// Explorer cannot read paths starting with `\\?\`, so they are converted to normal paths.
 fn explorer_path(path: &Path) -> String {
     let text = path.display().to_string();
     if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
@@ -1750,7 +1750,7 @@ fn explorer_path(path: &Path) -> String {
     text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
 }
 
-/// `path` 를 고른 상태로 탐색기를 연다. 폴더면 그 폴더를 연다.
+/// Opens Explorer with `path` selected. Opens the folder itself if it is a folder.
 fn reveal(path: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new("explorer.exe");
     if path.is_dir() {
@@ -1759,7 +1759,7 @@ fn reveal(path: &Path) -> Result<(), String> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // 쉼표나 공백이 들어간 이름도 한 경로로 읽도록 따옴표로 감싼다.
+            // Quotes the path so names containing commas or spaces are read as one path.
             command.raw_arg(format!("/select,\"{}\"", explorer_path(path)));
         }
         #[cfg(not(windows))]
@@ -1769,12 +1769,12 @@ fn reveal(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 2026-12-10: 회차 파일을 열 때 꺼내 두는 폴더. 켤 때와 끌 때 비운다.
+/// 2026-12-10: Folder for files extracted from snapshots for opening. Emptied at startup and shutdown.
 fn open_copy_dir() -> PathBuf {
     std::env::temp_dir().join("foldersvn-open")
 }
 
-/// 2026-12-10: 꺼내 둔 회차 파일을 지운다. 아직 열려 있어 지우지 못한 파일은 다음에 지운다.
+/// 2026-12-10: Deletes extracted snapshot files. Files still open and not deletable are deleted next time.
 fn clear_open_copies() {
     fn clear(dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -1801,7 +1801,7 @@ fn clear_open_copies() {
     clear(&open_copy_dir());
 }
 
-/// 2026-12-10: 회차에서 꺼내 바로 열 수 있는 형식. 실행 파일·스크립트·웹 문서는 넣지 않는다.
+/// 2026-12-10: Formats that can be extracted from a snapshot and opened directly. Executables, scripts and web documents are excluded.
 const OPENABLE_EXT: &[&str] = &[
     "xlsx", "xls", "xlsm", "xlsb", "csv", "pptx", "ppt", "pptm", "docx", "doc", "docm", "rtf",
     "hwp", "hwpx", "pdf", "odt", "ods", "odp", "txt", "png", "jpg", "jpeg", "gif", "bmp", "webp",
@@ -1813,7 +1813,7 @@ fn is_openable(path: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| OPENABLE_EXT.contains(&ext))
 }
 
-/// 2026-12-10: 회차의 파일을 임시 폴더에 읽기 전용으로 꺼내 연결된 프로그램으로 연다.
+/// 2026-12-10: Extracts a file from a snapshot read-only into a temporary folder and opens it with the associated program.
 #[tauri::command(async)]
 fn open_snapshot_file(project_path: String, snapshot_id: u64, path: String) -> Result<(), String> {
     if !is_openable(&path) {
@@ -1853,8 +1853,8 @@ fn open_folder(path: String) -> Result<(), String> {
     reveal(&p)
 }
 
-/// 프로젝트 안의 파일이나 폴더를 탐색기로 연다. `rel` 은 회차에 적힌 상대 경로이므로 프로젝트
-/// 밖을 가리키지 못하게 확인한다. 지금 폴더에 없으면 가장 가까운 상위 폴더를 열고 안내를 반환한다.
+/// Opens a file or folder in the project with Explorer. `rel` is a relative path from the snapshot, so it is checked not to point outside
+/// the project. If it is not in the folder now, opens the nearest parent folder and returns a notice.
 #[tauri::command]
 fn open_project_item(project_path: String, rel: String, folder: bool) -> Result<Option<String>, String> {
     let root = PathBuf::from(&project_path);
@@ -1952,8 +1952,8 @@ fn project_name_from_path(path: &Path) -> String {
         .to_string()
 }
 
-/// 등록된 프로젝트의 이름과 손상되지 않은 회차 요약. 로컬·중앙 저장소를 모두 지원하며,
-/// 열지 못한 프로젝트는 폴더 이름과 빈 목록을 반환한다.
+/// Names and intact snapshot summaries of registered projects. Supports both local and central storage;
+/// projects that cannot be opened return the folder name and an empty list.
 fn project_snapshots(path: &Path) -> (String, Vec<(u64, Arc<SnapInfo>)>) {
     let folder_name = project_name_from_path(path);
     match Repo::open(path) {
@@ -1996,7 +1996,7 @@ fn get_calendar_data(year: i32, month: u32) -> Result<CalendarData, String> {
             snapshot_count: snaps.len(),
         });
 
-        // 해당 월에 속하는 스냅샷만 추려 날짜별 누적
+        // Keeps only snapshots in the given month and accumulates them by date.
         let mut per_day: BTreeMap<String, (usize, ChangeCounts)> = BTreeMap::new();
         for (_, s) in &snaps {
             let t = s.timestamp;
@@ -2090,12 +2090,12 @@ struct ScanResult {
     failed: Vec<(String, String)>,
 }
 
-/// 꺼져 있던 동안 바뀐 파일을 회차로 남긴다.
+/// Saves files changed while the app was closed as a snapshot.
 fn scan_projects(projects: &[PathBuf]) -> ScanResult {
     let mut created = Vec::new();
     let mut failed = Vec::new();
     for p in projects {
-        // 2026-12-10: 종료를 누르면 남은 프로젝트는 다음에 켤 때 확인한다.
+        // 2026-12-10: When quit is pressed, remaining projects are checked at the next startup.
         if is_quitting() {
             break;
         }
@@ -2114,9 +2114,9 @@ fn scan_projects(projects: &[PathBuf]) -> ScanResult {
     }
 }
 
-// ────────────── 프로젝트 색 ──────────────
+// ────────────── Project colors ──────────────
 
-/// 자동으로 고르는 색. 화면에서 추가·삭제를 뜻하는 초록·빨강은 넣지 않는다.
+/// Colors picked automatically. Green and red, which mean added and deleted in the UI, are excluded.
 const PROJECT_PALETTE: [&str; 10] = [
     "#2f6fd0", "#7c4dcc", "#138a8a", "#d97a14", "#c2418c",
     "#34495e", "#2a9bd8", "#9a6b2f", "#4b5bd6", "#6b8e23",
@@ -2138,7 +2138,7 @@ fn save_project_colors(colors: &BTreeMap<String, String>) -> anyhow::Result<()> 
     write_replacing(&project_colors_path()?, &serde_json::to_vec_pretty(colors)?)
 }
 
-/// 임시 파일에 다 쓴 뒤 이름을 바꿔 교체한다. 쓰는 도중 꺼져도 기존 파일이 반쯤 쓰인 채 남지 않는다.
+/// Writes to a temporary file and then renames it over the target. A shutdown during the write never leaves the existing file half-written.
 fn write_replacing(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -2155,8 +2155,8 @@ fn is_color(text: &str) -> bool {
     text.len() == 7 && text.starts_with('#') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// 등록된 프로젝트의 색. 색이 없는 프로젝트에는 아직 쓰지 않은 색을 골라 저장한다.
-/// 손상돼 마지막 사본으로 읽은 설정 파일. 한 번 돌려주면 목록에서 지운다.
+/// Colors of registered projects. Projects without a color get an unused color, which is saved.
+/// Settings file read from its last copy because it was damaged. Removed from the list once returned.
 #[tauri::command]
 fn get_recovered_files() -> Vec<String> {
     foldersvn::central::durable::take_recovered()
@@ -2165,13 +2165,13 @@ fn get_recovered_files() -> Vec<String> {
         .collect()
 }
 
-/// 탐색기용 latest 복사본을 마지막으로 갱신하지 못한 이유.
+/// Reason the latest copy for Explorer could not be updated last time.
 #[tauri::command(async)]
 fn get_mirror_warning(project_path: String) -> Option<String> {
     Repo::open(&project_path).ok()?.mirror_warning()
 }
 
-/// 프로그램 정보 창에 쓰는 버전.
+/// Version shown in the About window.
 #[tauri::command]
 fn get_app_version(app: tauri::AppHandle) -> String {
     app.package_info().version.to_string()
@@ -2192,7 +2192,7 @@ fn get_project_colors() -> Result<BTreeMap<String, String>, String> {
             continue;
         }
         let used = |c: &&str| colors.values().filter(|v| v.eq_ignore_ascii_case(c)).count();
-        // 가장 적게 쓴 색 중 앞의 것을 고른다.
+        // Picks the first of the least used colors.
         let color = PROJECT_PALETTE.iter().min_by_key(|c| used(c)).copied().unwrap_or(PROJECT_PALETTE[0]);
         colors.insert(path.clone(), color.to_string());
     }
@@ -2216,7 +2216,7 @@ fn set_project_color(project_path: String, color: String) -> Result<(), String> 
     save_project_colors(&colors).map_err(|e| format!("{e:#}"))
 }
 
-// ────────────── 2026-12-08: 화면 언어 ──────────────
+// ────────────── 2026-12-08: UI language ──────────────
 
 fn language_path() -> anyhow::Result<PathBuf> {
     Ok(CentralConfig::appdata_dir()?.join("language.json"))
@@ -2228,7 +2228,7 @@ struct LanguageSetting {
     lang: Option<String>,
 }
 
-/// 2026-12-08: 저장한 언어가 없거나 읽지 못하면 윈도우 표시 언어를 따른다.
+/// 2026-12-08: Follows the Windows display language when no language is saved or it cannot be read.
 fn load_language() -> &'static str {
     let saved = language_path()
         .ok()
@@ -2265,9 +2265,9 @@ fn set_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
     Ok(())
 }
 
-// ────────────── 2026-12-04: 프로젝트 순서·단계 ──────────────
+// ────────────── 2026-12-04: Project order and stages ──────────────
 
-/// 2026-12-04: 화면에서 고를 수 있는 단계. 저장 값은 영문 키이고 글자는 화면이 정한다.
+/// 2026-12-04: Stages selectable in the UI. Stored values are English keys; the labels are chosen by the UI.
 const PROJECT_STAGES: [&str; 6] = ["start", "prototype", "develop", "build", "done", "maintain"];
 
 fn project_stages_path() -> anyhow::Result<PathBuf> {
@@ -2286,7 +2286,7 @@ fn save_project_stages(stages: &BTreeMap<String, String>) -> anyhow::Result<()> 
     write_replacing(&project_stages_path()?, &serde_json::to_vec_pretty(stages)?)
 }
 
-/// 2026-12-04: 등록된 프로젝트의 단계만 돌려준다. 단계를 고르지 않은 프로젝트는 빠진다.
+/// 2026-12-04: Returns only the stages of registered projects. Projects without a stage are omitted.
 #[tauri::command]
 fn get_project_stages() -> Result<BTreeMap<String, String>, String> {
     let reg = Registry::load().map_err(|e| e.to_string())?;
@@ -2297,7 +2297,7 @@ fn get_project_stages() -> Result<BTreeMap<String, String>, String> {
         .collect())
 }
 
-/// 2026-12-04: `stage` 가 None 이면 단계 표시를 지운다.
+/// 2026-12-04: Clears the stage label when `stage` is None.
 #[tauri::command]
 fn set_project_stage(project_path: String, stage: Option<String>) -> Result<(), String> {
     if let Some(stage) = stage.as_deref().filter(|s| !PROJECT_STAGES.contains(s)) {
@@ -2315,7 +2315,7 @@ fn set_project_stage(project_path: String, stage: Option<String>) -> Result<(), 
     save_project_stages(&stages).map_err(|e| format!("{e:#}"))
 }
 
-/// 2026-12-04: 왼쪽 목록에서 끌어 놓은 순서대로 등록 목록을 다시 저장한다.
+/// 2026-12-04: Saves the registry again in the order dragged in the left list.
 #[tauri::command]
 fn reorder_projects(paths: Vec<String>) -> Result<(), String> {
     let order: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
@@ -2323,13 +2323,13 @@ fn reorder_projects(paths: Vec<String>) -> Result<(), String> {
     reg.reorder(&order).map_err(|e| format!("{e:#}"))
 }
 
-// ────────────── 켤 때 확인 ──────────────
+// ────────────── Startup check ──────────────
 
-/// 자동 확인할 프로젝트가 이보다 많으면 켤 때 어떻게 할지 묻는다.
+/// If more projects than this are set for automatic checking, asks what to do at startup.
 const STARTUP_ASK_LIMIT: usize = 20;
 
-/// 켤 때 확인 방식. ask: 많을 때만 묻고 아니면 자동 확인 프로젝트만, auto: 자동 확인 프로젝트만,
-/// all: 모든 프로젝트, skip: 확인하지 않음.
+/// Startup check mode. ask: asks only when there are many, otherwise only auto-check projects; auto: only auto-check projects;
+/// all: all projects; skip: no check.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum StartupMode {
@@ -2362,10 +2362,10 @@ impl StartupSettings {
     }
 }
 
-/// (자동 확인 프로젝트, 모든 프로젝트)
+/// (auto-check projects, all projects)
 fn startup_targets() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let all = Registry::load().map(|r| r.projects).unwrap_or_default();
-    // 설정을 읽지 못하는 프로젝트는 확인해서 오류를 알린다.
+    // Projects whose settings cannot be read are checked so that the error is reported.
     let auto = all
         .iter()
         .filter(|p| Repo::open(p).and_then(|r| r.policy()).map_or(true, |p| !p.skip_startup_check))
@@ -2376,18 +2376,18 @@ fn startup_targets() -> (Vec<PathBuf>, Vec<PathBuf>) {
 
 #[derive(Default)]
 struct StartupCheck {
-    /// 켤 때 확인 방식을 묻는 중.
+    /// Asking for the startup check mode.
     asking: AtomicBool,
-    /// 진행 중인 꺼져 있던 동안의 변경 확인 수.
+    /// Number of checks for changes made while the app was closed that are in progress.
     scanning: AtomicUsize,
 }
 
 #[derive(Serialize)]
 struct StartupCheckView {
     asking: bool,
-    /// 꺼져 있던 동안의 변경을 확인하는 중. 끝나면 `startup-scan-finished` 를 보낸다.
+    /// Checking changes made while the app was closed. Sends `startup-scan-finished` when done.
     scanning: bool,
-    /// 저장된 켤 때 확인 방식.
+    /// Saved startup check mode.
     mode: StartupMode,
     auto_count: usize,
     total: usize,
@@ -2407,7 +2407,7 @@ fn get_startup_check(state: tauri::State<'_, StartupCheck>) -> StartupCheckView 
     }
 }
 
-/// 켤 때 확인을 시작한다. 묻는 중이 아니면 아무것도 하지 않는다.
+/// Starts the startup check. Does nothing unless the startup prompt is pending.
 #[tauri::command(async)]
 fn run_startup_check(
     app: tauri::AppHandle,
@@ -2449,7 +2449,7 @@ fn set_project_startup_check(
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 꺼져 있던 동안의 변경을 지금 확인한다. `precise` 면 저장한 기록을 버리고 모든 파일을 읽는다.
+/// Checks now for changes made while the app was off. With `precise`, discards the saved records and reads every file.
 #[tauri::command(async)]
 fn check_project_now(
     app: tauri::AppHandle,
@@ -2461,7 +2461,7 @@ fn check_project_now(
         .ok_or(lang::pick("이미 확인 중입니다.", "A check is already running."))?;
     let _op = watchers.operation()?;
     let repo = Repo::open(&project_path).map_err(|e| format!("{e:#}"))?;
-    // 확정 전에는 자동 회차를 만들지 않으므로, 확인해도 바뀐 것이 없다고만 나온다.
+    // No automatic snapshots are made before confirmation, so the check only reports that nothing changed.
     if repo.policy().map_err(|e| format!("{e:#}"))?.awaiting_baseline {
         return Err(lang::pick("최초 확정 전에는 확인하지 않습니다. 정리 화면에서 확정한 뒤 사용하세요.", "Changes are not checked before the baseline. Confirm the baseline in the cleanup screen first.").into());
     }
@@ -2474,7 +2474,7 @@ fn check_project_now(
         repo.create_auto_snapshot(if precise { "정밀 검사로 변경 감지" } else { "변경 확인으로 감지" })
     })
     .map_err(|e| format!("{e:#}"))?;
-    // 자동 스냅샷 알림과 구분하도록 다른 이벤트로 보낸다. 화면은 이 명령의 결과로 따로 알린다.
+    // Sent as a different event to distinguish it from automatic snapshot notifications. The UI reports the result of this command separately.
     if let Some(id) = created {
         let _ = app.emit("project-checked", ProjectChecked { project_path: project_path.clone(), id });
     }
@@ -2489,18 +2489,18 @@ struct ProjectChecked {
 
 #[derive(Clone, Serialize)]
 struct StartupScanFinished {
-    /// 확인을 마친 프로젝트. 실패한 프로젝트도 포함하며 실패는 백업 실패로 따로 표시된다.
+    /// Projects that finished the check. Includes failed ones; failures are shown separately as backup failures.
     projects: Vec<String>,
-    /// 보관소 작업이나 종료가 진행 중이라 확인하지 못한 원인. 값이 있으면 `projects` 는 비어 있다.
+    /// Cause of not checking because a storage folder operation or shutdown is in progress. If set, `projects` is empty.
     blocked: Option<String>,
 }
 
-/// 꺼져 있던 동안의 변경을 따로 실행해 저장한다. 파일이 많아도 화면이 멈추지 않는다.
-/// 끝나면 확인한 프로젝트를 `startup-scan-finished` 로 알린다. 확인할 프로젝트가 없어도 보낸다.
+/// Saves changes made while the app was closed in a separate thread. The UI does not freeze even with many files.
+/// Reports the checked projects with `startup-scan-finished` when done. Sent even when there is nothing to check.
 fn spawn_startup_scan(handle: tauri::AppHandle, projects: Vec<PathBuf>) {
-    // 스레드를 시작하기 전에 늘려야 화면이 곧바로 물어도 확인 중으로 보인다.
+    // Incremented before the thread starts so an immediate query from the UI sees the check as in progress.
     handle.state::<StartupCheck>().scanning.fetch_add(1, Ordering::SeqCst);
-    /// 패닉이 나도 확인 중 상태가 남지 않게 한다.
+    /// Keeps the checking state from being left behind even on panic.
     struct Scanning(tauri::AppHandle);
     impl Drop for Scanning {
         fn drop(&mut self) {
@@ -2510,7 +2510,7 @@ fn spawn_startup_scan(handle: tauri::AppHandle, projects: Vec<PathBuf>) {
     let scanning = Scanning(handle.clone());
     std::thread::spawn(move || {
         foldersvn::parallel::mark_automatic_thread();
-        /// 확인 중 패닉이 나도 화면이 끝났다는 알림을 받아 세기를 시작하게 한다.
+        /// Ensures the UI receives the finish notification and starts counting even if the check panics.
         struct Finished(tauri::AppHandle, Option<StartupScanFinished>);
         impl Drop for Finished {
             fn drop(&mut self) {
@@ -2552,7 +2552,7 @@ struct ProjectDatesResponse {
     d_day: Option<i64>,
     elapsed_days: Option<i64>,
     total_days: Option<i64>,
-    /// 2026-12-04: 기간 계산에 쓰는 오늘 날짜.
+    /// 2026-12-04: Today's date used for period calculations.
     today: String,
     maintenance: Option<foldersvn::repo::Maintenance>,
     handovers: Vec<foldersvn::repo::Handover>,
@@ -2608,7 +2608,7 @@ fn set_project_dates(
     let start = normalize_date_input(start_date)?;
     let end = normalize_date_input(end_date)?;
     let mut repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
-    // 2026-12-04: 유지보수·인수인계를 보내지 않은 호출은 기존 기록을 그대로 둔다.
+    // 2026-12-04: Calls that do not send maintenance or handover data leave the existing records unchanged.
     let records = match handovers {
         Some(handovers) => Some((normalize_maintenance(maintenance)?, normalize_handovers(handovers)?)),
         None => None,
@@ -2632,7 +2632,7 @@ fn normalize_maintenance(
     Ok(Some(foldersvn::repo::Maintenance { start, end }))
 }
 
-/// 2026-12-04: 이름·메모를 모두 비운 줄은 날짜가 있어도 버리고, 이름과 메모는 앞뒤 공백을 없앤다.
+/// 2026-12-04: Rows with empty name and note are dropped even if they have a date; name and note are trimmed.
 fn normalize_handovers(handovers: Vec<foldersvn::repo::Handover>) -> Result<Vec<foldersvn::repo::Handover>, String> {
     const LIMIT: usize = 500;
     let clip = |text: &str| text.trim().chars().take(LIMIT).collect::<String>();
@@ -2726,7 +2726,7 @@ struct EventPatch {
     auto_dev_requested: Option<bool>,
 }
 
-/// 중첩 Option 역직렬화: 필드 누락 → None, `null` → Some(None), 값 → Some(Some(..))
+/// Nested Option deserialization: missing field -> None, `null` -> Some(None), value -> Some(Some(..))
 fn deserialize_optional_optional<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -2789,7 +2789,7 @@ fn update_event(
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
     let mut store = EventStore::load(&repo.root).map_err(|e| e.to_string())?;
 
-    // 중첩 Option: Some(..) 이면 적용, due_date 는 inner None 이면 지우기.
+    // Nested Option: applied if Some(..); due_date is cleared if the inner value is None.
     let new_due = match patch.due_date {
         Some(inner) => Some(normalize_date_input(inner)?),
         None => None,
@@ -2845,7 +2845,7 @@ fn delete_event(
     Ok(())
 }
 
-/// 2026-12-03: 모아보기의 날짜 하나. 회차나 메모가 있는 날만.
+/// 2026-12-03: One date in the overview. Only days with snapshots or notes.
 #[derive(Serialize)]
 struct SnapshotDay {
     date: String,
@@ -2859,13 +2859,13 @@ struct SnapshotDay {
 #[derive(Serialize)]
 struct SnapshotDaysResponse {
     today: String,
-    /// 2026-12-03: 최근 날짜부터.
+    /// 2026-12-03: Most recent date first.
     days: Vec<SnapshotDay>,
-    /// 2026-12-03: 날짜 메모를 읽지 못한 원인.
+    /// 2026-12-03: Reason the date notes could not be read.
     memo_error: Option<String>,
 }
 
-/// 2026-12-03: 회차나 메모가 있는 날짜를 모두 모은다. 회차 요약은 캐시를 쓰므로 회차 파일을 다시 읽지 않는다.
+/// 2026-12-03: Collects every date with snapshots or notes. Snapshot summaries come from the cache, so snapshot files are not reread.
 #[tauri::command(async)]
 fn get_snapshot_days(project_path: String) -> Result<SnapshotDaysResponse, String> {
     let repo = Repo::open(&project_path).map_err(|e| e.to_string())?;
@@ -2922,7 +2922,7 @@ struct ProjectCalendarResponse {
     dates: ProjectDatesResponse,
     days: BTreeMap<String, ProjectDayEntry>,
     events_this_month: Vec<EventResponse>,
-    /// 일정 파일을 읽지 못한 원인. 값이 있으면 일정 목록은 비어 있다.
+    /// Cause of a failure to read the schedule file. If set, the schedule list is empty.
     events_error: Option<String>,
 }
 
@@ -2934,7 +2934,7 @@ struct ProjectDayEntry {
     deleted: usize,
     snapshots: Vec<ProjectDaySnapshot>,
     events: Vec<ProjectDayEvent>,
-    /// 2026-12-03: 날짜 메모.
+    /// 2026-12-03: Date notes.
     memo: Option<String>,
 }
 
@@ -2985,7 +2985,7 @@ fn get_project_calendar(
 
     let dates = project_dates_of(&repo, &today);
 
-    // 스냅샷 집계
+    // Snapshot aggregation
     let snaps = valid_snapshots(&repo);
     let mut days: BTreeMap<String, ProjectDayEntry> = BTreeMap::new();
     for (id, s) in &snaps {
@@ -3013,10 +3013,10 @@ fn get_project_calendar(
         entry.snapshots.sort_by_key(|x| x.id);
     }
 
-    // 이벤트 집계
-    //  - 마감일 있음: 해당 월(YYYY-MM-) 과 일치하는 것만
-    //  - 마감일 없음(미정): 어느 달을 보든 항상 포함 (언제 보든 잊지 않도록)
-    // 일정 파일을 읽지 못해도 회차 달력은 보여주고, 일정 오류는 따로 알린다.
+    // Event aggregation
+    //  - With a due date: only those matching the month (YYYY-MM-)
+    //  - Without a due date (undecided): always included in any month (so they are not forgotten)
+    // The snapshot calendar is shown even if the schedule file cannot be read; schedule errors are reported separately.
     let (store, events_error) = match EventStore::load(&repo.root) {
         Ok(store) => (store, None),
         Err(e) => (
@@ -3033,7 +3033,7 @@ fn get_project_calendar(
             None => true,
         })
         .collect();
-    // due_date 가 있는 것부터(오름차순), 미정은 맨 뒤로
+    // Items with due_date first (ascending), undecided ones last
     events_this_month.sort_by(|a, b| match (&a.due_date, &b.due_date) {
         (Some(x), Some(y)) => x.cmp(y),
         (Some(_), None) => std::cmp::Ordering::Less,
@@ -3056,7 +3056,7 @@ fn get_project_calendar(
         }
     }
 
-    // 2026-12-03: 날짜 메모. 메모를 읽지 못해도 달력은 보여준다.
+    // 2026-12-03: Date notes. The calendar is shown even if the notes cannot be read.
     let month_prefix_memo = format!("{year:04}-{month:02}-");
     for (date, body) in repo.day_notes().unwrap_or_default() {
         if date.starts_with(&month_prefix_memo) {
@@ -3081,7 +3081,7 @@ fn get_project_calendar(
 }
 
 // ============================================================================
-// 중앙 저장소 (central storage) 전용 커맨드들
+// Commands specific to central storage
 // ============================================================================
 
 #[derive(Serialize)]
@@ -3129,19 +3129,19 @@ fn get_central_config() -> Result<CentralConfigResponse, String> {
     })
 }
 
-/// 보관소 변경 전 확인 정보. 조회만 하며 디스크에 쓰지 않는다.
+/// Confirmation information before changing the storage folder. Read-only; writes nothing to disk.
 #[derive(Serialize)]
 struct CentralChangePreview {
     path: String,
     same_path: bool,
-    /// 이동하거나 새로 시작할 대상이 있어 사용자가 방식을 골라야 하는지 여부.
+    /// Whether there is something to move or start fresh, so the user must choose a method.
     needs_choice: bool,
     move_count: usize,
     restart_count: usize,
     total_bytes: u64,
     required_bytes: u64,
     free_bytes: Option<u64>,
-    /// 이동할 수 없는 이유. 이동할 수 있으면 None.
+    /// Reason the move is not possible. None if it is possible.
     move_blocked: Option<String>,
     broken_paths: Vec<String>,
 }
@@ -3151,9 +3151,9 @@ struct SetCentralOutcome {
     /// "noop" | "move" | "fresh"
     mode: String,
     processed: usize,
-    /// 처리하지 못한 프로젝트와 이유.
+    /// Projects not processed, with reasons.
     failed: Vec<String>,
-    /// 이동은 끝났지만 지우지 못한 원본 폴더.
+    /// Original folders not deleted after the move finished.
     leftovers: Vec<String>,
 }
 
@@ -3334,9 +3334,9 @@ fn change_central_root(path: &str, mode: CentralChangeMode) -> Result<SetCentral
     Ok(outcome)
 }
 
-// ────────────── 보관소를 찾을 수 없을 때 ──────────────
+// ────────────── When the storage folder cannot be found ──────────────
 
-/// 지정된 보관소. 지정됐지만 찾을 수 없으면, 예전 위치에 새로 만들지 않도록 실패한다.
+/// The configured storage folder. Fails if it is configured but missing, so it is not recreated at the old location.
 fn configured_root() -> Result<Option<PathBuf>, String> {
     let root = CentralConfig::load()
         .map_err(|e| e.to_string())?
@@ -3351,7 +3351,7 @@ fn configured_root() -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// 기존 이력이 있는 보관소에서 새로 시작하면 이력이 나뉘므로 거부한다.
+/// Starting over in a storage folder with existing history would split the history, so it is refused.
 fn refuse_existing_history(root: &Path, registered: &[PathBuf]) -> Result<(), String> {
     let plan = relocate::plan_reconnect(root, registered).map_err(|e| format!("{e:#}"))?;
     if plan.projects.is_empty() {
@@ -3362,15 +3362,15 @@ fn refuse_existing_history(root: &Path, registered: &[PathBuf]) -> Result<(), St
 
 #[derive(Serialize)]
 struct MissingStore {
-    /// 지정된 보관소 위치.
+    /// Configured storage folder location.
     central_root: Option<String>,
-    /// 지정된 보관소를 찾을 수 없는지 여부.
+    /// Whether the configured storage folder cannot be found.
     central_missing: bool,
-    /// 저장소 연결이 끊긴 프로젝트.
+    /// Projects whose storage link is broken.
     projects: Vec<PathBuf>,
 }
 
-/// 아무것도 만들거나 바꾸지 않는다. 보관소를 옮기는 중에는 상태를 알 수 없으므로 None.
+/// Creates or changes nothing. None while the storage folder is being moved, since the state is unknown.
 #[tauri::command(async)]
 fn get_missing_store(
     watchers: tauri::State<'_, Watchers>,
@@ -3387,7 +3387,7 @@ fn get_missing_store(
         central_root: root.map(|r| r.display().to_string()),
         projects: relocate::missing_projects(&registered),
     };
-    // 확인하는 동안 보관소 이동이 시작됐을 수 있다.
+    // A storage folder move may have started during the check.
     Ok((!watchers.busy.load(Ordering::SeqCst)).then_some(missing))
 }
 
@@ -3397,7 +3397,7 @@ fn preview_reconnect(path: String) -> Result<ReconnectPlan, String> {
     relocate::plan_reconnect(Path::new(&path), &registered).map_err(|e| format!("{e:#}"))
 }
 
-/// 데이터는 옮기지 않고 링크만 바꾼다. 감시를 다시 시작하면서 그동안의 변경도 확인한다.
+/// Changes only the link without moving data. Restarting the watcher also checks changes made in the meantime.
 #[tauri::command(async)]
 fn reconnect_store(
     app: tauri::AppHandle,
@@ -3410,7 +3410,7 @@ fn reconnect_store(
         let config = CentralConfig::load().map_err(|e| e.to_string())?;
         relocate::execute_reconnect(&plan, &registered, accept_missing, || {
             match &config.central_root {
-                // 정상인 보관소를 쓰고 있으면 프로젝트의 연결만 바꾼다.
+                // If a healthy storage folder is in use, only the project's link changes.
                 Some(root) if !central::is_central_root(root) => CentralConfig {
                     central_root: Some(plan.root.clone()),
                 }
@@ -3423,8 +3423,8 @@ fn reconnect_store(
     })
 }
 
-/// 연결이 끊긴 프로젝트만 첫 회차부터 새로 시작한다. 보관소를 찾을 수 없으면 새 보관소로 쓸
-/// `path` 가 필요하고, 보관소가 있으면 그 보관소를 쓴다.
+/// Restarts only disconnected projects from the first snapshot. If the storage folder cannot be found, `path`
+/// is required for the new storage folder; if the storage folder exists, it is used.
 #[tauri::command(async)]
 fn start_fresh_store(
     app: tauri::AppHandle,
@@ -3497,7 +3497,7 @@ async fn pick_central_folder(app: tauri::AppHandle) -> Option<String> {
     rx.await.ok().flatten()
 }
 
-/// 등록된 프로젝트들 중 아직 레거시(`.foldersvn/`) 모드인 것과 이미 중앙 모드인 것을 집계.
+/// Counts registered projects still in legacy (`.foldersvn/`) mode and those already in central mode.
 #[tauri::command]
 fn count_projects_by_mode() -> Result<LegacyProjectsSummary, String> {
     let reg = Registry::load().map_err(|e| e.to_string())?;
@@ -3538,7 +3538,7 @@ fn migrate_project(project_path: String) -> Result<String, String> {
     Repo::migrate_to_central(&p, &root, &display).map_err(|e| e.to_string())
 }
 
-/// 등록된 모든 레거시 프로젝트를 중앙 저장소로 일괄 이전.
+/// Migrates all registered legacy projects to central storage at once.
 #[tauri::command(async)]
 fn migrate_all_to_central(
     app: tauri::AppHandle,
@@ -3604,7 +3604,7 @@ fn scan_central_projects_cmd() -> Result<Vec<CentralProjectResponse>, String> {
         .into_iter()
         .map(|m: CentralProjectMeta| {
             let exists_locally = m.source_path.exists();
-            // 레지스트리에 등록되어 있고, 그 경로의 .foldersvn-link 가 이 id 를 가리키면 연결됨
+            // Connected if registered in the registry and the .foldersvn-link at that path points to this id
             let locally_linked = reg.projects.iter().any(|p| {
                 ProjectLink::load(p)
                     .ok()
@@ -3625,7 +3625,7 @@ fn scan_central_projects_cmd() -> Result<Vec<CentralProjectResponse>, String> {
     Ok(out)
 }
 
-/// 등록된 프로젝트는 폴더로, 원본 폴더가 없는 프로젝트는 보관소의 번호로 저장소를 연다.
+/// Opens the repository by folder for registered projects, and by storage folder ID for projects whose original folder is missing.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ArchiveSource {
@@ -3671,7 +3671,7 @@ fn plan_assembly(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 조립한 폴더는 등록하지 않고 보관소에도 연결하지 않는다.
+/// The assembled folder is neither registered nor linked to the storage folder.
 #[tauri::command(async)]
 fn assemble_snapshot(
     app: tauri::AppHandle,
@@ -3683,7 +3683,7 @@ fn assemble_snapshot(
 ) -> Result<AssemblyOutcome, String> {
     let _task = watchers.begin_task()?;
     let archive = source.open()?;
-    // 감시 중인 폴더나 보관소 안에 조립하면 조립한 파일이 다시 백업되거나 데이터와 섞인다.
+    // Assembling inside a watched folder or the storage folder would back up the assembled files again or mix them with the data.
     let mut keep_out = Registry::load().map_err(|e| e.to_string())?.projects;
     keep_out.extend(CentralConfig::load().map_err(|e| e.to_string())?.central_root);
     with_progress(&app, foldersvn::tr!("#{} 조립", "Assemble #{}", plan.snapshot_id), || {
@@ -3692,33 +3692,33 @@ fn assemble_snapshot(
     .map_err(|e| format!("{e:#}"))
 }
 
-// ────────────── 보관소 백업 ──────────────
+// ────────────── Storage folder backup ──────────────
 
-/// 일정을 확인하는 간격.
+/// Interval for checking the schedule.
 const BACKUP_CHECK_INTERVAL: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct StoreBackupTask {
     running: AtomicBool,
     cancel: AtomicBool,
-    /// 막혀서 알린 마지막 예정 시각. 같은 예정 시각을 다시 시도하다 막혀도 다시 알리지 않는다.
+    /// Last scheduled time reported as blocked. Not reported again if retrying the same scheduled time is blocked again.
     blocked_slot: Mutex<Option<chrono::NaiveDateTime>>,
 }
 
-/// `store-backup-changed` 이벤트 내용.
+/// Payload of the `store-backup-changed` event.
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum StoreBackupEvent {
-    /// 백업을 시작했거나 상태가 바뀌었다. 화면은 상태를 다시 읽는다.
+    /// Backup started or its state changed. The UI reads the state again.
     Changed,
-    /// 보관소 작업이나 종료가 진행 중이라 시작하지 못했다. 기록은 남기지 않는다.
+    /// Not started because a storage folder operation or shutdown is in progress. Nothing is recorded.
     Blocked { message: String, scheduled: bool },
-    /// 백업이 끝났다. `started` 는 기록의 `started` 와 같은 값이다.
+    /// Backup finished. `started` is the same value as `started` in the record.
     Finished {
         started: chrono::DateTime<Local>,
         ok: bool,
         error: Option<String>,
-        /// 결과를 기록 파일에 남겼는지. false 면 기록 목록에 이 결과가 없다.
+        /// Whether the result was written to the record file. If false, the record list does not contain this result.
         recorded: bool,
     },
 }
@@ -3749,7 +3749,7 @@ fn get_store_backup(task: tauri::State<'_, StoreBackupTask>) -> Result<StoreBack
     })
 }
 
-/// 저장한 시점 이전의 예정 시각은 놓친 것으로 보지 않는다.
+/// Scheduled times before the save time are not treated as missed.
 #[tauri::command(async)]
 fn save_store_backup(settings: BackupSettings) -> Result<BackupSettings, String> {
     let settings = settings.normalized().map_err(|e| format!("{e:#}"))?;
@@ -3757,7 +3757,7 @@ fn save_store_backup(settings: BackupSettings) -> Result<BackupSettings, String>
         if !dest.is_dir() {
             return Err(foldersvn::tr!("사본을 둘 폴더를 찾을 수 없습니다: {}", "Backup destination folder not found: {}", dest.display()));
         }
-        // 실행할 때 거부될 위치는 저장할 때 미리 거부한다.
+        // Locations that would be refused at run time are refused when saving.
         let keep_out = Registry::load().map_err(|e| format!("{e:#}"))?.projects;
         let root = CentralConfig::load().map_err(|e| format!("{e:#}"))?.central_root;
         check_backup_dest(dest, &keep_out, root.as_deref())?;
@@ -3769,10 +3769,10 @@ fn save_store_backup(settings: BackupSettings) -> Result<BackupSettings, String>
     Ok(settings)
 }
 
-/// `store_backup::run_backup` 이 실행할 때 하는 위치 확인과 같다. 사본은 등록된 프로젝트나
-/// 보관소 안에 둘 수 없고, 보관소를 품은 폴더에도 둘 수 없다.
+/// Same location check as `store_backup::run_backup` does at run time. The copy cannot be inside a registered
+/// project or the storage folder, nor in a folder that contains the storage folder.
 fn check_backup_dest(dest: &Path, keep_out: &[PathBuf], store: Option<&Path>) -> Result<(), String> {
-    // 네트워크 드라이브에서는 실제 경로 확인이 실패할 수 있으므로 입력한 경로도 함께 비교한다.
+    // Canonicalization can fail on network drives, so the path as entered is compared as well.
     let dest = std::path::absolute(dest).map_err(|e| e.to_string())?;
     let real_dest = std::fs::canonicalize(&dest).ok();
     let store = store.map(|s| std::fs::canonicalize(s).unwrap_or_else(|_| s.to_path_buf()));
@@ -3808,7 +3808,7 @@ fn cancel_store_backup(task: tauri::State<'_, StoreBackupTask>) {
     task.cancel.store(true, Ordering::SeqCst);
 }
 
-/// 백업을 별도 스레드에서 시작한다. `slot` 은 일정에 따라 실행한 예정 시각이다.
+/// Starts the backup in a separate thread. `slot` is the scheduled time run by the schedule.
 fn start_store_backup(
     app: &tauri::AppHandle,
     trigger: &'static str,
@@ -3826,10 +3826,10 @@ fn start_store_backup(
         let result = match run_store_backup(&app, trigger) {
             Ok(result) => result,
             Err(Blocked(message)) => {
-                // 보관소 작업이 끝난 뒤 다음 확인 때 다시 시작하도록 예정 시각을 처리하지 않는다.
+                // Scheduled times are not consumed, so the backup starts at the next check after the storage operation ends.
                 let task = app.state::<StoreBackupTask>();
                 task.running.store(false, Ordering::SeqCst);
-                // 일정에 따른 백업은 20초마다 다시 시도하므로 예정 시각마다 한 번만 알린다.
+                // Scheduled backups retry every 20 seconds, so notify only once per scheduled time.
                 let announce = match slot {
                     None => true,
                     Some(slot) => {
@@ -3879,7 +3879,7 @@ fn start_store_backup(
                 lang::pick("보관소 백업 실패", "Storage backup failed"),
                 &foldersvn::tr!("{} 설정에서 재시도할 수 있습니다.", "{} You can retry in Settings.", error.lines().next().unwrap_or_default()),
             ),
-            // 직접 누른 백업은 화면에서 결과를 보므로 일정에 따른 백업만 알린다.
+            // Manual backups show their result on screen, so only scheduled backups notify.
             None if trigger != "manual" => notify::show(
                 lang::pick("보관소 백업 완료", "Storage backup complete"),
                 lang::pick("보관소 사본을 만들었습니다.", "A copy of the storage was created."),
@@ -3894,7 +3894,7 @@ fn start_store_backup(
     Ok(())
 }
 
-/// 보관소 작업이나 종료가 진행 중이라 백업을 시작하지 못했다.
+/// The backup could not start because a storage operation or shutdown is in progress.
 struct Blocked(String);
 
 fn run_store_backup(
@@ -3902,9 +3902,9 @@ fn run_store_backup(
     trigger: &str,
 ) -> Result<Result<store_backup::BackupReport, String>, Blocked> {
     let watchers = app.state::<Watchers>();
-    // 보관소를 옮기거나 앱을 끄는 중에는 시작하지 않는다.
+    // Do not start while the storage folder is being moved or the app is shutting down.
     let _op = watchers.operation().map_err(Blocked)?;
-    // 실제로 시작할 수 있을 때만 시작을 알린다. 막혔을 때 알리면 화면이 지난 결과를 다시 보여준다.
+    // Announce the start only when it can actually start. Announcing when blocked makes the screen show the previous result again.
     let _ = app.emit("store-backup-changed", StoreBackupEvent::Changed);
     Ok(backup_store(app, trigger))
 }
@@ -3920,7 +3920,7 @@ fn backup_store(app: &tauri::AppHandle, trigger: &str) -> Result<store_backup::B
     .map_err(|e| format!("{e:#}"))
 }
 
-/// 앱이 켜져 있는 동안 일정을 확인해 백업을 시작한다.
+/// Checks the schedule while the app is running and starts backups.
 fn spawn_backup_scheduler(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         loop {
@@ -3934,7 +3934,7 @@ fn check_backup_schedule(app: &tauri::AppHandle) {
     if app.state::<StoreBackupTask>().running.load(Ordering::SeqCst) {
         return;
     }
-    // 보관소 작업이나 종료가 진행 중이면 끝난 뒤 다음 확인에서 시작한다.
+    // If a storage operation or shutdown is in progress, start at the next check after it ends.
     if app.state::<Watchers>().operation().is_err() {
         return;
     }
@@ -3943,7 +3943,7 @@ fn check_backup_schedule(app: &tauri::AppHandle) {
     };
     let now = store_backup::now();
     let Some(handled) = state.handled else {
-        // 처음 확인할 때는 그 전의 예정 시각을 놓친 것으로 보지 않는다.
+        // On the first check, earlier scheduled times are not treated as missed.
         state.handled = Some(now);
         let _ = state.save();
         return;
@@ -3963,12 +3963,12 @@ fn check_backup_schedule(app: &tauri::AppHandle) {
 
 // ============================================================================
 
-/// 감시를 시작하지 못했을 때 다시 시도하는 간격.
+/// Retry interval when the watcher fails to start.
 const WATCH_RESTART_DELAY: Duration = Duration::from_secs(30);
 
 struct ProjectWatcher {
     stop: Arc<AtomicBool>,
-    /// 켜면 파일 변경이 없어도 감시 스레드가 백업을 확인한다.
+    /// When set, the watcher thread checks backups even without file changes.
     check: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -4010,7 +4010,7 @@ impl ProjectWatcher {
                 };
                 let message = foldersvn::tr!("감시를 시작하지 못했습니다.\n{e:#}", "Could not start watching.\n{e:#}");
                 watchers.set_failure(&handle, &project, Some(message));
-                // 감시가 멈춘 동안의 변경은 이벤트가 없으므로 다시 시작하면 전체를 확인한다.
+                // Changes made while the watcher was stopped produce no events, so a restart checks everything.
                 thread_check.store(true, Ordering::Relaxed);
                 let retry_at = Instant::now() + WATCH_RESTART_DELAY;
                 while Instant::now() < retry_at && !thread_stop.load(Ordering::Relaxed) {
@@ -4026,37 +4026,37 @@ impl ProjectWatcher {
     }
 }
 
-/// 보관소 작업이 진행 중인 스냅샷·복원이 끝나기를 기다리는 최대 시간.
+/// Maximum time a storage operation waits for running snapshots and restores to finish.
 const OPERATION_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// 등록된 프로젝트의 감시 스레드. 각 스레드는 시작할 때 연 `Repo` 를 계속 쓰므로
-/// 저장소 연결을 바꾸기 전에 모두 멈추고, 바꾼 뒤 다시 시작해야 한다.
+/// Watcher threads of registered projects. Each thread keeps the `Repo` opened at start, so all must
+/// be stopped before the storage link changes and restarted afterwards.
 #[derive(Default)]
 struct Watchers {
     running: Mutex<BTreeMap<PathBuf, ProjectWatcher>>,
-    /// 등록이나 저장소 변경 중에는 다른 등록·저장소 작업과 종료를 막는다.
+    /// Blocks other registration and storage operations and shutdown during registration or a storage change.
     busy: AtomicBool,
-    /// 스냅샷·복원은 읽기 잠금, 저장소 변경과 종료는 쓰기 잠금을 잡는다.
+    /// Snapshots and restores take the read lock; storage changes and shutdown take the write lock.
     operations: RwLock<()>,
-    /// 쓰기 잠금을 기다리는 중. 켜져 있으면 새 읽기 잠금을 주지 않아, 읽기 작업이 이어져도
-    /// 쓰기 잠금이 끝없이 밀리지 않는다.
+    /// Set while waiting for the write lock. While set, new read locks are not granted, so a stream of reads
+    /// cannot postpone the write lock indefinitely.
     writer_waiting: AtomicBool,
-    /// 마지막 백업이 실패한 프로젝트와 원인. 창이 숨겨져 있어도 다시 열면 볼 수 있게 보관한다.
+    /// Projects whose last backup failed, with the cause. Kept so it is visible when a hidden window is reopened.
     failures: Mutex<BTreeMap<PathBuf, String>>,
-    /// 자동 스냅샷을 저장하고 있는 프로젝트.
+    /// Projects currently saving an automatic snapshot.
     saving: Mutex<BTreeSet<PathBuf>>,
-    /// `check_project_now` 로 확인하고 있는 프로젝트.
+    /// Projects currently being checked by `check_project_now`.
     checking: Mutex<BTreeSet<PathBuf>>,
 }
 
-/// 같은 대상의 작업이 겹치지 않게 한다. 범위를 벗어나면 대상을 목록에서 뺀다.
+/// Prevents overlapping operations on the same target. Removes the target from the set when dropped.
 struct InFlight<'a> {
     set: &'a Mutex<BTreeSet<PathBuf>>,
     key: PathBuf,
 }
 
 impl<'a> InFlight<'a> {
-    /// 이미 진행 중이면 None.
+    /// None if already in progress.
     fn begin(set: &'a Mutex<BTreeSet<PathBuf>>, key: PathBuf) -> Option<Self> {
         let inserted = set.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
         inserted.then_some(Self { set, key })
@@ -4069,18 +4069,18 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// 2026-12-07: 변경 확인이 이보다 오래 걸리면 "오래 걸린 저장"으로 본다.
+/// 2026-12-07: A change check taking longer than this counts as a "slow save".
 const SLOW_SNAPSHOT: Duration = Duration::from_secs(5);
-/// 2026-12-03: 회차를 저장한 뒤 이 시간 동안 다음 저장이 없으면 알린다. 이어진 저장은 하나로 묶는다.
+/// 2026-12-03: Notify if no further save follows within this time after a snapshot is saved. Consecutive saves are grouped.
 const SAVED_NOTICE_QUIET: Duration = Duration::from_secs(10);
 
-/// 2026-12-03: 알리기를 기다리는 저장 회차.
+/// 2026-12-03: Saved snapshots waiting to be notified.
 #[derive(Default)]
 struct PendingSaves {
     first: u64,
     last: u64,
     count: usize,
-    /// 2026-12-03: 바뀐 파일 수의 합. 읽지 못한 회차는 더하지 않는다.
+    /// 2026-12-03: Sum of changed file counts. Snapshots that could not be read are not added.
     files: usize,
 }
 
@@ -4088,11 +4088,11 @@ struct SavingNotice {
     app: tauri::AppHandle,
     project: PathBuf,
     name: String,
-    /// 저장을 시작할 때마다 늘어난다. 늦게 깨어난 타이머가 다음 저장을 알리지 않게 한다.
+    /// Incremented at the start of each save. Keeps a late timer from notifying about the next save.
     round: Arc<AtomicU64>,
-    /// 2026-12-07: 이번 확인이 SLOW_SNAPSHOT 보다 오래 걸렸는지.
+    /// 2026-12-07: Whether this check took longer than SLOW_SNAPSHOT.
     announced: Arc<AtomicBool>,
-    /// 2026-12-03: 저장할 때마다 늘어난다. 묶음 타이머가 마지막 저장 뒤에만 알리게 한다.
+    /// 2026-12-03: Incremented on each save. The grouping timer notifies only after the last save.
     saves: Arc<AtomicU64>,
     pending: Arc<Mutex<PendingSaves>>,
 }
@@ -4119,22 +4119,22 @@ impl SavingNotice {
         let (current, announced) = (self.round.clone(), self.announced.clone());
         std::thread::spawn(move || {
             std::thread::sleep(SLOW_SNAPSHOT);
-            // 2026-12-07: 확인 중에는 알리지 않는다. 오래 걸린 확인이었다는 표시만 남겨 "오래 걸릴 때만" 설정이 저장 완료를 알리게 한다.
+            // 2026-12-07: No notification during the check. Only mark it as slow so the "only when slow" setting notifies on save completion.
             if current.load(Ordering::SeqCst) == round {
                 announced.store(true, Ordering::SeqCst);
             }
         });
     }
 
-    /// 2026-12-03: `files` 는 저장한 회차에서 바뀐 파일 수. 읽지 못했으면 None.
+    /// 2026-12-03: `files` is the number of files changed in the saved snapshot; None if it could not be read.
     fn finish(&self, event: &WatchEvent, files: Option<usize>) {
-        // 다음 저장이 시작되기 전까지 타이머가 알리지 않게 한다.
+        // Keep the timer from notifying until the next save starts.
         self.round.fetch_add(1, Ordering::SeqCst);
         let watchers = self.app.state::<Watchers>();
         watchers.saving.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.project);
         watchers.update_tray(&self.app);
         let announced = self.announced.swap(false, Ordering::SeqCst);
-        // 2026-12-03: 실패는 실패 상태가 바뀔 때 따로 알린다. 바뀐 내용이 없으면 알리지 않는다.
+        // 2026-12-03: Failures are notified separately when the failure state changes. Nothing is notified if nothing changed.
         let WatchEvent::Saved(id) = *event else { return };
         match notify::NotifySettings::load().snapshot {
             notify::SnapshotNotify::Off => {}
@@ -4147,7 +4147,7 @@ impl SavingNotice {
         }
     }
 
-    /// 2026-12-03: 저장 알림을 모았다가 조용해지면 한 번에 띄운다.
+    /// 2026-12-03: Collects save notifications and shows them at once when activity settles.
     fn queue_saved(&self, id: u64, files: Option<usize>) {
         {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -4218,7 +4218,7 @@ fn set_snapshot_notify(mode: notify::SnapshotNotify) -> Result<(), String> {
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 범위를 벗어나면 작업 중 상태를 해제한다. 오류나 패닉이 나도 상태가 남지 않게 한다.
+/// Clears the busy state when dropped, so no state is left behind on error or panic.
 struct TaskGuard<'a>(&'a AtomicBool);
 
 impl Drop for TaskGuard<'_> {
@@ -4238,7 +4238,7 @@ impl Watchers {
         Ok(TaskGuard(&self.busy))
     }
 
-    /// 스냅샷이나 복원을 시작한다. 저장소 변경이나 종료가 진행 중이면 시작하지 않는다.
+    /// Starts a snapshot or restore. Does not start while a storage change or shutdown is in progress.
     fn operation(&self) -> Result<std::sync::RwLockReadGuard<'_, ()>, String> {
         let message = lang::pick("보관소 작업이나 종료가 진행 중입니다.", "A storage task or shutdown is in progress.");
         if self.writer_waiting.load(Ordering::SeqCst) {
@@ -4247,8 +4247,8 @@ impl Watchers {
         self.operations.try_read().map_err(|_| message.to_string())
     }
 
-    /// 감시 상태를 등록 목록에 맞춘다. 이미 감시 중인 프로젝트는 그대로 두므로
-    /// 중복 감시가 생기지 않고, 해당 프로젝트의 해시 캐시도 유지된다.
+    /// Aligns the watch state with the registry. Projects already watched are left as is, so
+    /// no duplicate watchers are created and the project's hash cache is kept.
     fn sync(&self, app: &tauri::AppHandle) {
         let Ok(reg) = Registry::load() else {
             return;
@@ -4277,13 +4277,13 @@ impl Watchers {
         for w in removed {
             let _ = w.thread.join();
         }
-        // 감시가 끝난 뒤에 지워야 등록 해제한 프로젝트의 실패 표시가 다시 생기지 않는다.
+        // Cleared after the watcher stops so the failure mark of an unregistered project does not reappear.
         self.update_failures(app, |failures| {
             failures.retain(|path, _| registered.contains(path));
         });
     }
 
-    /// 2026-12-03: 한 프로젝트의 감시를 멈추고 스레드가 끝나기를 기다린다. 다시 시작은 `sync` 가 한다.
+    /// 2026-12-03: Stops the watcher of one project and waits for its thread to finish. Restarting is done by `sync`.
     fn stop_watching(&self, project: &Path) {
         let watcher = self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(project);
         if let Some(w) = watcher {
@@ -4309,10 +4309,10 @@ impl Watchers {
         self.update_tray(app);
     }
 
-    /// 트레이 아이콘에 마우스를 올리면 보이는 설명을 저장 중·실패 상태에 맞춘다.
+    /// Updates the tooltip shown when hovering over the tray icon to match the saving or failure state.
     fn update_tray(&self, app: &tauri::AppHandle) {
         let handle = app.clone();
-        // 감시 스레드가 화면 스레드를 기다리지 않도록 맡기기만 한다.
+        // Only hands off the work so the watcher thread does not wait for the UI thread.
         let _ = app.run_on_main_thread(move || {
             let watchers = handle.state::<Watchers>();
             let failed = watchers.failures.lock().unwrap_or_else(|e| e.into_inner()).len();
@@ -4336,7 +4336,7 @@ impl Watchers {
         });
     }
 
-    /// 실패하기 시작했을 때만 알린다. 다시 시도하다 또 실패해도 알리지 않는다.
+    /// Notifies only when failures start. Retrying and failing again does not notify.
     fn set_failure(&self, app: &tauri::AppHandle, project: &Path, failure: Option<String>) {
         let mut newly_failed = false;
         self.update_failures(app, |failures| {
@@ -4357,7 +4357,7 @@ impl Watchers {
         }
     }
 
-    /// 감시 스레드 밖에서 실행한 백업의 결과를 반영한다. 실패했으면 감시 스레드가 다시 시도한다.
+    /// Applies the result of a backup run outside the watcher thread. On failure the watcher thread retries.
     fn report_backup<T>(
         &self,
         app: &tauri::AppHandle,
@@ -4387,7 +4387,7 @@ impl Watchers {
         }
     }
 
-    /// 파일 변경이 없어도 감시 스레드가 백업을 확인하게 한다.
+    /// Makes the watcher thread check for a backup even without file changes.
     fn request_check(&self, project: &Path) {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(w) = running.get(project) {
@@ -4402,7 +4402,7 @@ impl Watchers {
         }
     }
 
-    /// 중지 신호를 보내고 진행 중인 스냅샷이 끝날 때까지 기다린다.
+    /// Sends the stop signal and waits until the running snapshot finishes.
     fn stop_and_wait(&self) {
         self.signal_stop();
         let watchers = std::mem::take(&mut *self.running.lock().unwrap_or_else(|e| e.into_inner()));
@@ -4423,9 +4423,9 @@ impl Watchers {
         self.sync(app);
         drop(operations);
         drop(task);
-        // 감시가 멈춘 동안 바뀐 파일을 따로 확인한다. 잠금을 쥔 채 확인하면 그동안 다른 작업과
-        // 종료가 모두 막힌다. 켤 때 확인을 끈 프로젝트는 전체를 읽지 않고 감시 스레드에 확인만
-        // 맡긴다. 감시 스레드는 위의 `sync` 로 새로 시작했다.
+        // Files changed while watching was stopped are checked separately. Checking while holding the lock would block other operations and
+        // shutdown for that whole time. For projects with the startup check off, the whole tree is not read; the check is only handed to
+        // the watcher thread. The watcher thread was restarted by `sync` above.
         let (auto, all) = startup_targets();
         for project in all.iter().filter(|p| !auto.contains(p)) {
             self.request_check(project);
@@ -4434,12 +4434,12 @@ impl Watchers {
         result
     }
 
-    /// 쓰기 잠금을 잡는다. 스냅샷과 복원은 끝날 때까지 기다리지만, 보관소 백업은 몇 시간이
-    /// 걸릴 수 있으므로 기다리지 않고 거부한다. 백업은 시작 표시를 먼저 한 뒤 읽기 잠금을 잡으므로
-    /// 기다리는 동안 매번 다시 확인한다.
+    /// Takes the write lock. Snapshots and restores are waited for, but a storage folder backup can take hours,
+    /// so it is rejected instead of waited for. The backup marks itself started before taking the read lock, so
+    /// this is rechecked on every wait.
     ///
-    /// 기다리는 동안 새 읽기 잠금을 막는다. `OPERATION_LOCK_TIMEOUT` 안에 잡지 못하면 포기해,
-    /// 작업 중 상태가 남아 앱을 끄지 못하는 일이 없게 한다.
+    /// Blocks new read locks while waiting. Gives up if the lock is not taken within `OPERATION_LOCK_TIMEOUT`,
+    /// so a leftover busy state never prevents the app from quitting.
     fn lock_operations(
         &self,
         app: &tauri::AppHandle,
@@ -4489,7 +4489,7 @@ fn get_autostart() -> Result<bool, String> {
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 등록 경로는 화면에서 받지 않고 현재 실행 파일로 고정한다.
+/// The registration path is fixed to the current executable instead of being taken from the UI.
 #[tauri::command]
 fn set_autostart(enabled: bool) -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -4505,7 +4505,7 @@ const TRAY_QUIT: &str = "quit";
 const TRAY_ABOUT: &str = "about";
 
 fn show_main_window(app: &tauri::AppHandle) {
-    // 트레이에서 다시 열 때도 잠금을 켜 두었으면 잠근 화면부터 보여준다.
+    // When reopened from the tray with the lock enabled, the lock screen is shown first.
     app.state::<AppLock>().lock(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -4514,40 +4514,40 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// 2026-12-10: 종료를 시작했는지. 종료를 기다리는 동안에는 새 작업을 시작하지 않는다.
+/// 2026-12-10: Whether shutdown has started. No new operations start while waiting for shutdown.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
-/// 2026-12-10: 새 작업은 막고, 진행 중인 등록·보관소 작업·스냅샷·복원이 끝나면 종료한다.
-/// 다시 누르면 같은 안내만 보인다.
+/// 2026-12-10: Blocks new operations and quits once running registrations, storage folder operations, snapshots and restores finish.
+/// Pressing it again shows the same notice.
 fn request_quit(app: &tauri::AppHandle) {
     let _ = app.emit("app-quitting", ());
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
-    // 2026-12-10: 곧바로 꺼지지 않으면 창을 띄워 작업이 끝나기를 기다린다고 알린다.
+    // 2026-12-10: If the app does not quit immediately, shows a window saying it is waiting for operations to finish.
     let notice = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(800));
         show_main_window(&notice);
         let _ = notice.emit("app-quitting", ());
     });
-    // 스냅샷이 끝나기를 기다리는 동안 화면이 멈추지 않도록 별도 스레드에서 처리한다.
+    // Runs in a separate thread so the UI does not freeze while waiting for the snapshot to finish.
     let app = app.clone();
     std::thread::spawn(move || {
         let watchers = app.state::<Watchers>();
-        // 백업은 복사 중인 파일까지만 끝내고 멈춘다. 다음에 실행하면 이어서 한다.
+        // The backup finishes only the file being copied and stops. It resumes on the next run.
         app.state::<StoreBackupTask>().cancel.store(true, Ordering::SeqCst);
-        // 새 스냅샷과 복원은 시작하지 않는다.
+        // No new snapshots or restores are started.
         watchers.writer_waiting.store(true, Ordering::SeqCst);
-        // 진행 중인 등록·보관소 작업이 끝나기를 기다린다.
+        // Waits for running registrations and storage folder operations to finish.
         while watchers.busy.swap(true, Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(200));
         }
-        // 진행 중인 복원이 끝나기 전에 프로세스가 종료되면 파일이 일부만 복원될 수 있다.
+        // If the process exits before a running restore finishes, files may be only partly restored.
         let _operations = watchers.operations.write().unwrap_or_else(|e| e.into_inner());
         watchers.stop_and_wait();
         clear_open_copies();
@@ -4555,7 +4555,7 @@ fn request_quit(app: &tauri::AppHandle) {
     });
 }
 
-/// 2026-12-08: 트레이 메뉴. 언어를 바꾸면 다시 만든다.
+/// 2026-12-08: Tray menu. Rebuilt when the language changes.
 fn tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open = MenuItem::with_id(app, TRAY_OPEN, lang::pick("열기", "Open"), true, None::<&str>)?;
     let about = MenuItem::with_id(app, TRAY_ABOUT, lang::pick("프로그램 정보", "About"), true, None::<&str>)?;
@@ -4569,7 +4569,7 @@ fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("FolderSVN")
         .menu(&menu)
-        // 왼쪽 클릭에 메뉴가 열리면 더블클릭을 방해한다.
+        // Opening the menu on left click interferes with double-click.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_OPEN => show_main_window(app),
@@ -4596,14 +4596,14 @@ fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 백업 작업이 사용자의 다른 프로그램과 CPU 를 다투지 않도록 프로세스 우선순위를 낮춘다.
-/// 이후에 만드는 하위 프로세스(화면 표시용 WebView 포함)도 같은 우선순위를 물려받는다.
-/// 바꾸지 못해도 실행에는 지장이 없으므로 무시한다.
+/// Lowers the process priority so backup work does not compete with the user's other programs for CPU.
+/// Child processes created afterwards (including the WebView for the UI) inherit the same priority.
+/// Failure to change it does not affect execution, so it is ignored.
 fn lower_process_priority() {
     #[cfg(windows)]
     {
         use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
-        // SAFETY: 현재 프로세스의 의사 핸들은 닫을 필요가 없고 항상 유효하다.
+        // SAFETY: The pseudo handle of the current process need not be closed and is always valid.
         if let Err(e) = unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) } {
             eprintln!("[foldersvn] 우선순위 변경 실패: {e}");
         }
@@ -4614,9 +4614,9 @@ fn main() {
     lower_process_priority();
     lang::set(load_language());
     tauri::Builder::default()
-        // 이미 실행 중이면 새 프로세스는 종료되고 기존 창을 연다. 다른 플러그인보다 먼저 등록해야 한다.
+        // If already running, the new process exits and the existing window opens. Must be registered before other plugins.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // 자동 실행이 겹친 경우에는 창을 띄우지 않는다.
+            // No window is shown when the autostart overlaps.
             if !args.iter().any(|arg| arg == HIDDEN_ARG) {
                 show_main_window(app);
             }
@@ -4734,9 +4734,9 @@ fn main() {
             get_project_calendar,
         ])
         .setup(|app| {
-            // 2026-12-10: 지난번에 꺼내 둔 회차 파일을 정리한다.
+            // 2026-12-10: Cleans up snapshot files extracted last time.
             std::thread::spawn(clear_open_copies);
-            // 트레이를 만들지 못해도 앱은 실행한다. 이때 창을 닫으면 앱이 종료된다.
+            // The app runs even if the tray cannot be created. In that case closing the window quits the app.
             let has_tray = match create_tray(app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
@@ -4744,16 +4744,16 @@ fn main() {
                     false
                 }
             };
-            // 자동 실행일 때만 창을 숨긴다. 트레이가 없으면 다시 열 방법이 없으므로 항상 띄운다.
+            // The window is hidden only on autostart. Without a tray there is no way to reopen it, so it is always shown.
             if !has_tray || !std::env::args().any(|arg| arg == HIDDEN_ARG) {
                 show_main_window(app.handle());
             }
-            // 2026-12-03: 중단된 원본소스 이관은 감시를 시작하기 전에 마무리한다. 경로가 바뀌므로 감시 대상이 달라진다.
+            // 2026-12-03: An interrupted original source move is finished before watching starts. The paths change, so the watch targets change.
             recover_source_move();
-            // 감시를 먼저 시작해 스캔 중에 바뀐 파일도 놓치지 않는다.
+            // Watching starts first so files changed during the scan are not missed.
             app.state::<Watchers>().sync(app.handle());
             spawn_backup_scheduler(app.handle().clone());
-            // 꺼져 있던 동안의 변경을 저장한다. 자동 확인할 프로젝트가 많으면 화면에서 묻는다.
+            // Saves changes made while the app was closed. If many projects are set for automatic checking, the UI asks.
             let (auto, all) = startup_targets();
             match StartupSettings::load() {
                 StartupMode::Ask if auto.len() >= STARTUP_ASK_LIMIT => {
@@ -4769,7 +4769,7 @@ fn main() {
             let watchers = window.state::<Watchers>();
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    // 트레이가 있고 창을 숨기는 데 성공하면 앱은 계속 실행된다.
+                    // If there is a tray and hiding the window succeeds, the app keeps running.
                     let hidden = window.app_handle().tray_by_id(TRAY_ID).is_some()
                         && window.hide().is_ok();
                     let working = watchers.busy.load(Ordering::SeqCst)
@@ -4882,12 +4882,12 @@ mod tests {
         assert_eq!((count, latest.map(|i| i.note.clone())), (200, Some("note 200".to_string())));
         assert_eq!(parses(), 200);
 
-        // 새 회차만 읽는다.
+        // Reads only the new snapshot.
         save_snapshot(&store, 201, Some(200), &["a.txt"]);
         assert_eq!(cache.entries(&dir, &store, Some(1)).unwrap().len(), 201);
         assert_eq!(parses(), 201);
 
-        // 지운 회차는 빠지고, 남은 직전 회차와 다시 센 값은 한 번만 계산한다.
+        // Deleted snapshots drop out, and the recount against the remaining previous snapshot is computed only once.
         for name in ["00000200.json", "00000200.json.bak"] {
             std::fs::remove_file(dir.join(name)).unwrap();
         }
@@ -4903,11 +4903,11 @@ mod tests {
         summarize();
         assert_eq!(parses(), after_rebase);
 
-        // 세대가 바뀌면 모두 다시 읽는다.
+        // A generation change rereads everything.
         cache.entries(&dir, &store, Some(2)).unwrap();
         assert_eq!(parses(), after_rebase + 200);
 
-        // 다시 쓴 회차는 다시 읽는다.
+        // A rewritten snapshot is reread.
         save_snapshot(&store, 1, None, &["only.txt"]);
         let entries = cache.entries(&dir, &store, Some(2)).unwrap();
         assert_eq!(parses(), after_rebase + 201);
@@ -4916,7 +4916,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
 
-        // 세대를 모르면 캐시하지 않는다.
+        // No caching when the generation is unknown.
         cache.entries(&dir, &store, None).unwrap();
         assert_eq!(parses(), after_rebase + 401);
         std::fs::remove_dir_all(&dir).unwrap();

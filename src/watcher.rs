@@ -15,15 +15,15 @@ const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(3);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-/// 저장 중인 파일이 잠깐 잠기는 것은 흔하므로, 재시도까지 실패해야 알린다.
+/// Files being saved are often locked briefly, so report only if the retry also fails.
 const FAILURES_BEFORE_NOTICE: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
     Saved(u64),
-    /// 확인을 마쳤고 저장할 변경이 없다.
+    /// Check finished; no changes to save.
     Unchanged,
-    /// 백업하지 못했다. 성공할 때까지 계속 다시 시도한다.
+    /// Backup failed. Retries until it succeeds.
     Failed(String),
 }
 
@@ -48,8 +48,8 @@ where
     })
 }
 
-/// 파일 변경을 감시해 스냅샷을 만들고 결과를 알린다. 실패하면 간격을 늘려가며 다시 시도한다.
-/// `check` 를 켜면 파일 변경이 없어도 한 번 확인한다.
+/// Watches for file changes, creates snapshots and reports the result. On failure, retries with increasing intervals.
+/// With `check` enabled, checks once even when no files have changed.
 pub fn watch_with_events(
     repo: &Repo,
     debounce_secs: u64,
@@ -60,7 +60,7 @@ pub fn watch_with_events(
     watch_with_status(repo, debounce_secs, stop, check, || {}, on_event)
 }
 
-/// `watch_with_events` 와 같고, 바뀐 파일을 확인하기 시작할 때마다 `on_start` 를 호출한다.
+/// Same as `watch_with_events`, and calls `on_start` each time checking of changed files begins.
 pub fn watch_with_status(
     repo: &Repo,
     debounce_secs: u64,
@@ -82,10 +82,10 @@ pub fn watch_with_status(
     let mut retry_at: Option<Instant> = None;
 
     while !stop.load(Ordering::Relaxed) {
-        // 파일 변경이 없어도 중지 신호와 재시도 시각을 확인할 수 있도록 대기 시간을 제한한다.
+        // Bound the wait so the stop signal and retry time are checked even when no files change.
         let mut note = match rx.recv_timeout(STOP_CHECK_INTERVAL) {
             Ok(Ok(events)) => {
-                // 설정을 읽지 못하면 걸러내지 않는다. 이어지는 스냅샷이 실패하면서 원인을 알린다.
+                // If the settings cannot be read, nothing is filtered. The following snapshot fails and reports the cause.
                 let excluded = repo.policy().unwrap_or_default().filter();
                 let n = events
                     .iter()
@@ -98,7 +98,7 @@ pub fn watch_with_status(
                     .count();
                 (n > 0).then(|| format!("자동 스냅샷 ({n}개 변경 이벤트)"))
             }
-            // 감시 오류가 나면 변경 이벤트를 놓쳤을 수 있으므로 전체를 확인한다.
+            // A watcher error may mean change events were lost, so check everything.
             Ok(Err(e)) => {
                 eprintln!("[foldersvn] 감시 오류: {e:?}");
                 Some("자동 스냅샷 (감시 오류 후 확인)".to_string())

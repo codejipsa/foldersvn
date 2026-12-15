@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 동시 작업, 산출물 제외, 변경 개수 테스트. 임시 폴더만 사용한다.
+//! Tests for concurrent operations, build output exclusion and change counts. Uses only temporary folders.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -31,7 +31,7 @@ impl Drop for Workdir {
     }
 }
 
-/// 따로 연 `Repo` 에서 동시에 저장해도 번호가 겹치거나 스냅샷이 사라지지 않아야 한다.
+/// Concurrent saves from separately opened `Repo`s must not reuse numbers or lose snapshots.
 #[test]
 fn parallel_snapshots_get_unique_ids() {
     let w = Workdir::new("ids");
@@ -93,7 +93,7 @@ fn generated_dirs_are_neither_saved_nor_restored() {
     let repo = Repo::init(&w.0).unwrap();
     repo.create_snapshot("first").unwrap();
 
-    // `.next` 를 제외하기 전에 만들어진 스냅샷을 재현한다.
+    // Reproduce a snapshot created before `.next` was excluded.
     let mut old = repo.snapshots.load(1).unwrap();
     assert_eq!(old.files.keys().collect::<Vec<_>>(), vec!["a.txt"]);
     let hash = repo.objects.save(b"old build").unwrap();
@@ -117,7 +117,7 @@ fn generated_dirs_are_neither_saved_nor_restored() {
     );
 }
 
-/// 변경 개수를 먼저 조회해도 이후 스냅샷에 파일 내용이 빠짐없이 저장되어야 한다.
+/// Even if the change count is queried first, later snapshots must store all file contents.
 #[test]
 fn pending_count_does_not_affect_saved_contents() {
     let w = Workdir::new("pending");

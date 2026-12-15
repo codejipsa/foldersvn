@@ -4,7 +4,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-// 윈도우의 긴 경로 표시(\?\)는 프로그램 안에서만 쓰고 화면에는 보통 경로로 보여준다.
+// Windows long path prefixes (\?\) are used only inside the program; the screen shows normal paths.
 const BS = "\\";
 const VERBATIM = `${BS}${BS}?${BS}`;
 
@@ -14,7 +14,7 @@ function displayPath(path) {
   return text.startsWith(VERBATIM) ? text.slice(VERBATIM.length) : text;
 }
 
-/** 오류 메시지 속 경로도 보통 경로로 바꾼다. 따옴표 안의 경로는 `\` 가 두 번씩 적혀 있다. */
+/** Converts paths in error messages to normal paths too. Paths inside quotes have each `\` doubled. */
 function displayText(message) {
   const doubled = VERBATIM.replaceAll(BS, BS + BS);
   return String(message ?? "")
@@ -25,7 +25,7 @@ function displayText(message) {
     .replaceAll(VERBATIM, "");
 }
 
-// 화면 전체를 다시 읽는 브라우저 새로고침은 막는다. 진행 중인 작업 표시와 확인 결과를 잃는다.
+// Block browser reload of the whole page. It would lose in-progress task display and check results.
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if (key === "f5" || ((e.ctrlKey || e.metaKey) && key === "r")) {
@@ -51,26 +51,26 @@ const calState = {
   today: null,
 };
 
-// 2026-12-08: 요일·달 이름과 날짜 표시는 화면 언어를 따른다. 한국어는 기존 표시 그대로.
+// 2026-12-08: Weekday and month names and date display follow the UI language. Korean keeps the existing format.
 const IS_EN = I18N.lang === "en";
 const WEEKDAYS = IS_EN ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] : ["일", "월", "화", "수", "목", "금", "토"];
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DATE_LOCALE = IS_EN ? "en-US" : undefined;
 
-// 2026-12-08: 개수 문구. 영어에서 n 이 1 이면 사전의 "<키>|one" 항목을 쓴다 (params.n 기준).
+// 2026-12-08: Count phrases. In English, when n is 1 the dictionary entry "<key>|one" is used (based on params.n).
 function tn(ko, params) {
   const one = `${ko}|one`;
   if (IS_EN && Number(params.n) === 1 && I18N.has(one)) return t(one, params);
   return t(ko, params);
 }
 
-// 2026-12-08: 같은 한국어가 화면마다 다른 영어일 때 사전의 "<키>|<문맥>" 항목을 먼저 쓴다.
+// 2026-12-08: When the same Korean maps to different English per screen, the dictionary entry "<key>|<context>" is tried first.
 function tc(ko, context) {
   const key = `${ko}|${context}`;
   return IS_EN && I18N.has(key) ? t(key) : t(ko);
 }
 
-// 2026-12-08: 백엔드가 한국어로 저장한 자동 회차 설명을 영어 화면에서만 바꿔 보여준다. 저장값은 그대로.
+// 2026-12-08: Automatic snapshot descriptions stored in Korean by the backend are translated for display on the English UI only. Stored values are unchanged.
 const AUTO_NOTES_EN = [
   [/^자동 스냅샷 \((\d+)개 변경 이벤트\)$/, (m) => `Auto snapshot (${m[1]} change ${m[1] === "1" ? "event" : "events"})`],
   [/^자동 스냅샷 \(감시 오류 후 확인\)$/, () => "Auto snapshot (check after watch error)"],
@@ -103,7 +103,7 @@ function noteText(note) {
   return text;
 }
 
-// 2026-12-08: 사용자 데이터(이름·경로·메모)를 담는 요소는 화면 번역에서 뺀다.
+// 2026-12-08: Elements holding user data (names, paths, notes) are excluded from UI translation.
 function skipI18n(el) {
   el.setAttribute("data-i18n-skip", "");
   return el;
@@ -148,7 +148,7 @@ const projState = {
   calMonth: null,
   cal: null,
   selectedDate: null,
-  /** 2026-12-03: 모아보기: 회차나 메모가 있는 날짜만 보여 준다. 프로젝트를 바꿔도 유지한다. */
+  /** 2026-12-03: Overview: shows only dates with snapshots or notes. Kept when switching projects. */
   collect: false,
   collectDays: null,
   collectRequest: 0,
@@ -212,7 +212,7 @@ function applyDatesNoneState() {
 $datesStartNone.addEventListener("change", applyDatesNoneState);
 $datesEndNone.addEventListener("change", applyDatesNoneState);
 
-// ---- 2026-12-04: 기간 계산·유지보수·인수인계 ----
+// ---- 2026-12-04: Period calculation, maintenance, handover ----
 
 const $maintOn = document.getElementById("maint-on");
 const $maintFields = document.getElementById("maint-fields");
@@ -235,7 +235,7 @@ function daysBetweenYmd(a, b) {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
 
-/** 2026-12-04: 시작일과 끝날을 모두 넣어 센 기간. 1월 1일~6월 30일은 "6개월 (181일)". */
+/** 2026-12-04: Period counted including both start and end dates. Jan 1 to Jun 30 is 6 months (181 days). */
 function periodText(start, end) {
   if (!start || !end || start > end) return "";
   const after = addDaysYmd(end, 1);
@@ -245,14 +245,14 @@ function periodText(start, end) {
   let days = d2 - d1;
   if (days < 0) {
     months -= 1;
-    // 2026-12-04: 끝난 다음 날이 속한 달의 앞 달 일수를 더한다.
+    // 2026-12-04: Adds the day count of the month before the month containing the day after the end.
     days += new Date(Date.UTC(y2, m2 - 1, 0)).getUTCDate();
   }
   const parts = [];
   const years = Math.floor(months / 12);
   const total = daysBetweenYmd(start, after);
   if (IS_EN) {
-    // 2026-12-08: 영어는 단수·복수 단위로 적는다. "6 months (181 days)".
+    // 2026-12-08: English uses singular and plural units. "6 months (181 days)".
     const unit = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     if (years) parts.push(unit(years, "year", "years"));
     if (months % 12) parts.push(unit(months % 12, "month", "months"));
@@ -265,7 +265,7 @@ function periodText(start, end) {
   return `${parts.join(" ")} (${total}일)`;
 }
 
-/** 2026-12-04: 유지보수 시작일. 따로 정하지 않았으면 개발 종료 다음 날. */
+/** 2026-12-04: Maintenance start date. If not set, the day after development ends. */
 function maintStartOf(dates) {
   const m = dates && dates.maintenance;
   if (!m) return null;
@@ -301,7 +301,7 @@ function maintSummary(dates, today) {
 
 function handoverText(h) {
   const who = `${h.from || "?"} → ${h.to || "?"}`;
-  // 2026-12-04: 넘겨받은 기록은 "인수", 넘겨준 기록은 "인계"로 적는다.
+  // 2026-12-04: Received records are labeled as taken over and handed-over records as handed over.
   const label = h.kind === "take" ? t("인수(넘겨받음)") : t("인계(넘겨줌)");
   return `${label} ${h.date || t("날짜 미정")} · ${who}${h.note ? ` · ${h.note}` : ""}`;
 }
@@ -372,7 +372,7 @@ function addHandoverRow(h = {}) {
   remove.addEventListener("click", () => row.remove());
   const from = field("ho-from", "text", h.from, "");
   const to = field("ho-to", "text", h.to, "");
-  // 2026-12-04: 종류에 따라 칸 안내 글자를 바꾼다.
+  // 2026-12-04: Changes the field hint text according to the kind.
   const hint = () => {
     const take = kind.value === "take";
     from.placeholder = take ? t("전 담당자 (퇴사자 등)") : t("담당자 (나)");
@@ -416,13 +416,13 @@ const renameModalState = {
 let ctxMenuEl = null;
 
 let projectsRequest = 0;
-// 처음 목록을 받기 전에는 비어 있는 것이 아니라 불러오는 중이다.
+// Before the first list arrives, the state is loading, not empty.
 let projectsLoaded = false;
 
-// 변경 개수는 목록과 따로 센다. 목록을 다시 읽어도 마지막으로 센 값을 보여준다.
+// Change counts are tracked separately from the list. Reloading the list still shows the last counted values.
 const pendingCounts = new Map();
 const pendingChecking = new Set();
-const pendingErrors = new Map(); // 프로젝트 → 확인하지 못한 이유
+const pendingErrors = new Map(); // project → reason the check failed
 let pendingRequest = 0;
 
 function applyPendingCounts() {
@@ -445,9 +445,9 @@ function renderProjectPending(info) {
   $projPending.classList.toggle("hidden", $projPending.textContent === "");
 }
 
-/** 프로젝트마다 차례로 센다. 처음에는 파일을 모두 읽어 오래 걸릴 수 있다. */
-const pendingInFlight = new Map(); // 프로젝트 → 세는 중인 요청
-// 켤 때 확인 방식을 정하기 전에는 세지 않는다. 답을 받기 전에 파일을 읽지 않기 위해서다.
+/** Counts projects one at a time. The first pass reads all files and can take long. */
+const pendingInFlight = new Map(); // project → counting request in flight
+// Nothing is counted until the startup check mode is set, so no files are read before an answer.
 let countsAllowed = false;
 
 function allowPendingCounts() {
@@ -456,19 +456,19 @@ function allowPendingCounts() {
   refreshPendingCounts();
 }
 
-/** `only` 를 주면 그 프로젝트만 센다. 다른 프로젝트를 세는 중이어도 끊지 않는다. */
+/** With `only`, counts only that project. Does not interrupt counting of other projects. */
 async function refreshPendingCounts(only = null) {
-  // 사용자가 직접 확인했거나 회차가 새로 생긴 프로젝트는 켤 때 방식과 관계없이 센다.
+  // Projects checked manually or with a new snapshot are counted regardless of the startup mode.
   if (!countsAllowed && !only) return;
   const request = only ? pendingRequest : ++pendingRequest;
-  // 켤 때 확인하지 않는 프로젝트는 세지 않는다. 열어 볼 때나 "지금 확인"으로 확인한다.
-  // 확정 전 프로젝트는 "확정 전"으로만 표시하므로 세지 않는다.
+  // Projects not checked at startup are not counted. They are checked when opened or via "Check now".
+  // Unconfirmed projects are shown only as "Before baseline", so they are not counted.
   const targets = state.projects
     .filter((p) => !p.link_missing && !p.awaiting_baseline && (p.startup_check !== false || pendingCounts.has(p.path)))
     .filter((p) => !only || only.includes(p.path))
     .map((p) => p.path);
   if (!only) {
-    // 대상에서 빠진 프로젝트에 "확인 중" 표시가 남지 않게 한다.
+    // Keeps a "Checking" mark from remaining on projects dropped from the target set.
     for (const path of [...pendingChecking]) {
       if (!targets.includes(path) && !pendingInFlight.has(path)) pendingChecking.delete(path);
     }
@@ -479,7 +479,7 @@ async function refreshPendingCounts(only = null) {
     let count = null;
     let failure = null;
     try {
-      // 새로고침을 여러 번 눌러도 세는 중인 프로젝트는 그 결과를 기다린다.
+      // Even if refresh is pressed repeatedly, a project being counted waits for that result.
       let counting = pendingInFlight.get(path);
       if (!counting) {
         const first = !pendingCounts.has(path);
@@ -490,7 +490,7 @@ async function refreshPendingCounts(only = null) {
     } catch (e) {
       failure = String(e);
     }
-    // 새로 세기를 시작했더라도 이미 센 결과는 버리지 않는다.
+    // Results already counted are kept even if a new count started.
     pendingChecking.delete(path);
     pendingCounts.set(path, count);
     if (failure) pendingErrors.set(path, failure);
@@ -515,10 +515,10 @@ async function refreshProjects(options = {}) {
       invoke("get_project_colors").catch(() => null),
       invoke("get_project_stages").catch(() => null),
     ]);
-    // 먼저 보낸 조회가 늦게 끝나도 최신 목록을 덮어쓰지 않는다.
+    // A query sent earlier that finishes late does not overwrite the latest list.
     if (request !== projectsRequest) return;
     if (colors && setProjectColors(colors)) {
-      // 달력이 색을 받기 전에 그려졌거나 색이 바뀌었으면 다시 그린다.
+      // Redraw if the calendar was drawn before colors arrived or the colors changed.
       loadCalendar();
       if (calState.selectedDate) renderDayDetail(calState.selectedDate);
     }
@@ -567,14 +567,14 @@ async function refreshBackupFailures() {
 
 function renderBackupBanner() {
   const info = state.projects.find((p) => p.path === state.selectedPath);
-  // 보관소 연결이 끊긴 경우에는 해결 방법이 있는 보관소 찾기 안내만 표시한다.
+  // When the storage folder is disconnected, only the storage folder search notice, which offers a fix, is shown.
   const message = info && !info.link_missing ? backupFailures[info.path] : null;
   document.getElementById("proj-backup-error").textContent = message || "";
   document.getElementById("proj-backup-banner").classList.toggle("hidden", !message);
 }
 
 function renderProjectList() {
-  // 2026-12-04: 끄는 중에 다시 그리면 끌던 줄이 사라지므로 놓은 뒤에 그린다.
+  // 2026-12-04: Redrawing during a drag would remove the dragged row, so redraw after drop.
   if (projectDrag && projectDrag.active) {
     projectDrag.rerender = true;
     return;
@@ -656,7 +656,7 @@ function renderProjectList() {
     const rank = scopeElement("div", "proj-rank", "");
     rank.append(scopeElement("span", "proj-rank-num", String(index + 1)));
     if (stage) {
-      // 2026-12-08: 순번 칸이 좁으므로 영어에서는 줄인 이름을 쓰고 전체 이름은 title 로 보인다.
+      // 2026-12-08: The index column is narrow, so English uses a short name and shows the full name as title.
       const chip = scopeElement("span", `proj-stage stage-${stage}`, IS_EN ? STAGE_SHORT_EN[stage] || stageLabel(stage) : stageLabel(stage));
       chip.title = stageLabel(stage);
       rank.append(chip);
@@ -664,7 +664,7 @@ function renderProjectList() {
     rank.title = t("끌어서 순서를 바꿀 수 있습니다");
     const body = scopeElement("div", "proj-body", "");
     body.appendChild(name);
-    // display_name 이 설정된 경우에만 폴더명을 별도로 노출
+    // Show the folder name separately only when display_name is set
     if (p.display_name && p.folder_name && p.display_name !== p.folder_name) {
       const folderLine = document.createElement("div");
       folderLine.className = "proj-meta";
@@ -686,7 +686,7 @@ function renderProjectList() {
   });
 }
 
-// ---- 2026-12-04: 프로젝트 순서 끌어 옮기기 ----
+// ---- 2026-12-04: Drag to reorder projects ----
 
 let projectDrag = null;
 let suppressProjectClick = false;
@@ -720,7 +720,7 @@ function onProjectDragMove(e) {
   const drag = projectDrag;
   if (!drag) return;
   if (!drag.active) {
-    // 2026-12-04: 6px 이상 움직여야 끌기로 본다. 그보다 작으면 그냥 누른 것이다.
+    // 2026-12-04: Counts as a drag only after moving 6px or more. Less than that is a plain click.
     if (Math.abs(e.clientY - drag.startY) < 6) return;
     drag.active = true;
     document.body.classList.add("proj-dragging");
@@ -751,7 +751,7 @@ async function onProjectDragEnd() {
   const drag = stopProjectDrag();
   if (!drag) return;
   if (!drag.active) return;
-  // 2026-12-04: 놓은 직후 오는 click 으로 프로젝트가 열리지 않게 한다. 다음 누름에서 풀린다.
+  // 2026-12-04: Keeps the click right after a drop from opening the project. Released on the next press.
   suppressProjectClick = true;
   const from = state.projects.findIndex((p) => p.path === drag.path);
   let to = drag.target;
@@ -780,13 +780,13 @@ async function onProjectDragEnd() {
   }
 }
 
-// ---- 2026-12-04: 프로젝트 단계 ----
+// ---- 2026-12-04: Project stage ----
 
 const PROJECT_STAGES = [
   ["start", t("시작")], ["prototype", t("시제품")], ["develop", t("개발단계")],
   ["build", t("구축단계")], ["done", t("완료단계")], ["maintain", t("유지단계")],
 ];
-// 2026-12-08: 왼쪽 목록 순번 아래에 들어가는 영어 단계 이름.
+// 2026-12-08: English stage names shown under the index in the left list.
 const STAGE_SHORT_EN = { start: "Start", prototype: "Proto", develop: "Dev", build: "Build", done: "Done", maintain: "Maint" };
 const projectStages = new Map();
 
@@ -811,7 +811,7 @@ async function changeProjectStage(project, stage) {
   }
 }
 
-/** 메뉴 안의 단계 고르기. 누르면 바로 바꾸고, 지금 단계를 다시 누르면 지운다. */
+/** Stage picker in the menu. Clicking applies immediately; clicking the current stage clears it. */
 function stageChoiceRow(item) {
   const row = scopeElement("div", "ctx-stage-row", "");
   row.append(scopeElement("span", "ctx-swatch-label", t("단계")));
@@ -832,7 +832,7 @@ function stageChoiceRow(item) {
   return row;
 }
 
-// ---- 컨텍스트 메뉴 ----
+// ---- Context menu ----
 
 function closeCtxMenu() {
   if (ctxMenuEl) {
@@ -851,7 +851,7 @@ function onCtxOutside(e) {
   closeCtxMenu();
 }
 
-const projectChecking = new Set(); // 지금 확인·정밀 검사 중인 프로젝트
+const projectChecking = new Set(); // projects currently being checked or deep-verified
 
 function openProjectCtxMenu(x, y, project) {
   const usable = !project.link_missing;
@@ -931,7 +931,7 @@ async function clearProjectDisplayName(projectPath) {
   }
 }
 
-// ---- 별명 모달 ----
+// ---- Alias dialog ----
 
 function openRenameModal(project) {
   renameModalState.open = true;
@@ -1000,7 +1000,7 @@ async function selectProject(path) {
   $snap.disabled = awaiting && info.snapshot_count > 0;
   $snap.title = $snap.disabled ? t("최초 확정한 뒤 만들 수 있습니다") : "";
   renderProjectList();
-  // 끊김 상태(link_missing)에서는 중앙 저장소 참조가 실패하므로 상세 조회를 아예 건너뛴다.
+  // When disconnected (link_missing), central storage lookups fail, so detail queries are skipped entirely.
   if (info.link_missing) {
     renderRestoreBanner(null);
     $historySnaps.innerHTML = `<p class="muted history-empty">${t("보관소를 찾을 수 없어 회차를 볼 수 없습니다.")}</p>`;
@@ -1017,7 +1017,7 @@ async function loadProjectDetail(path) {
   if (!path) return;
   const request = (projState.detailRequest = (projState.detailRequest || 0) + 1);
   try {
-    // 월이 세팅 안 됐으면 오늘 기준으로
+    // If the month is not set, use today
     if (projState.calYear == null || projState.calMonth == null) {
       const seed = calState.today ? parseYm(calState.today) : nowYm();
       projState.calYear = seed.year;
@@ -1046,13 +1046,13 @@ async function loadProjectDetail(path) {
       toast(t("일정 파일을 읽지 못해 일정은 비워 두고 보여줍니다: {events_error}", { events_error: cal.events_error }), true);
     }
 
-    // 서버가 돌려준 월에 맞춰 상태 보정
+    // Adjust state to the month returned by the server
     if (cal && typeof cal.year === "number" && typeof cal.month === "number") {
       projState.calYear = cal.year;
       projState.calMonth = cal.month;
     }
 
-    // 선택된 날짜가 없으면 오늘, 오늘이 이달 아니면 이달 1일
+    // If no date is selected, use today; if today is not in this month, use the 1st
     if (!projState.selectedDate) {
       const today = (cal && cal.today) || calState.today || null;
       if (today && belongsToMonth(today, projState.calYear, projState.calMonth)) {
@@ -1074,7 +1074,7 @@ async function loadProjectDetail(path) {
   if (projState.collect) await loadCollectDays(path);
 }
 
-// ---- 모아보기 ----
+// ---- Overview ----
 
 
 function applyCollectMode() {
@@ -1136,7 +1136,7 @@ function renderCollect() {
     $projCollect.appendChild(p);
     return;
   }
-  // 2026-12-03: 달력과 같은 칸을 7칸씩 빈틈없이 붙인다. 달이 바뀌면 한 줄 전체에 달 이름을 넣는다.
+  // 2026-12-03: Cells like the calendar, 7 per row with no gaps. When the month changes, a full row holds the month name.
   const grid = document.createElement("div");
   grid.className = "cal-grid collect-grid";
   let monthKey = "";
@@ -1193,7 +1193,7 @@ function buildCollectDay(d, today) {
   return cell;
 }
 
-/** 2026-12-03: 모아보기에서 날짜를 누르면 그 달을 불러와 아래에 그날 회차와 메모를 보여 준다. */
+/** 2026-12-03: Clicking a date in the overview loads that month and shows that day's snapshots and notes below. */
 async function openCollectDay(date) {
   const { year, month } = parseYm(date);
   projState.selectedDate = date;
@@ -1256,7 +1256,7 @@ function renderProjectHeader(dates) {
   const today = d.today || calState.today || "";
   const maintStart = maintStartOf(d);
   const m = d.maintenance;
-  // 2026-12-04: 개발 종료일이 지나면 D+ 대신 지금 단계를 보여 준다.
+  // 2026-12-04: After the development end date, shows the current stage instead of D+.
   if (m && m.end && today > m.end) {
     $projDday.textContent = t("유지보수 마감");
     $projDday.className = "dday-badge dday-done";
@@ -1474,7 +1474,7 @@ function renderDaySelected(date) {
   $projDayBody.appendChild(frag);
 }
 
-/** 2026-12-03: 날짜 메모 칸. XSS 방지를 위해 메모는 textContent 로만 넣는다. */
+/** 2026-12-03: Date note field. Notes are inserted only via textContent to prevent XSS. */
 function buildDayMemo(date, text) {
   const box = document.createElement("div");
   box.className = "day-memo" + (text ? "" : " no-memo");
@@ -1508,7 +1508,7 @@ function renderMonthEvents(events) {
     $projMonthEvents.innerHTML = `<p class="muted">${t("이번 달 등록된 일정이 없습니다.")}</p>`;
     return;
   }
-  // due_date 오름차순 (null 은 뒤로)
+  // due_date ascending (null last)
   const sorted = events.slice().sort((a, b) => {
     const ad = a.due_date || "9999-99-99";
     const bd = b.due_date || "9999-99-99";
@@ -1561,7 +1561,7 @@ function buildEventRow(ev, withDate) {
   return row;
 }
 
-// ---- 이벤트 모달 ----
+// ---- Event dialog ----
 
 async function openEventModal(eventOrNull) {
   eventModalState.open = true;
@@ -1596,7 +1596,7 @@ async function openEventModal(eventOrNull) {
   setTimeout(() => $eventTitle.focus(), 30);
 }
 
-// 서버의 오늘 날짜 문자열(YYYY-MM-DD)을 얻는다. 실패 시 로컬 폴백.
+// Gets the server's today date string (YYYY-MM-DD). Falls back to local on failure.
 async function ensureToday() {
   if (calState.today) return calState.today;
   try {
@@ -1693,7 +1693,7 @@ async function deleteEventModal() {
   }
 }
 
-// ---- 날짜 설정 모달 ----
+// ---- Date settings dialog ----
 
 async function openDatesModal() {
   datesModalState.open = true;
@@ -1814,7 +1814,7 @@ async function showProject(path) {
   await selectProject(path);
 }
 
-// ---- 회차 화면: 왼쪽 회차 목록, 오른쪽 바뀐 파일 ----
+// ---- Snapshot screen: snapshot list on the left, changed files on the right ----
 
 const $tabCalendar = document.getElementById("tab-calendar");
 const $tabHistory = document.getElementById("tab-history");
@@ -1823,8 +1823,8 @@ const $historyView = document.getElementById("history-view");
 const $historySnaps = document.getElementById("history-snaps");
 const $historyDetail = document.getElementById("history-detail");
 
-const HISTORY_GROUP_ROWS = 300; // 한 폴더에서 처음에 보여줄 줄 수
-const HISTORY_OPEN_LIMIT = 400; // 바뀐 항목이 이보다 많으면 폴더를 접어서 보여준다
+const HISTORY_GROUP_ROWS = 300; // rows shown initially per folder
+const HISTORY_OPEN_LIMIT = 400; // folders are collapsed when there are more changed items than this
 const CHANGE_KINDS = {
   created: { label: tc("추가", "change"), mark: "+" },
   modified: { label: tc("수정", "change"), mark: "~" },
@@ -1836,7 +1836,7 @@ const ICONS = {
   file: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z M9.25 1.75v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
 };
 
-// 자동 스냅샷으로 목록을 다시 그려도 보던 회차, 기준, 필터, 접은 폴더를 유지한다.
+// The viewed snapshot, base, filter and collapsed folders are kept when an automatic snapshot redraws the list.
 const historyState = {
   tab: "calendar",
   path: null,
@@ -1845,9 +1845,9 @@ const historyState = {
   base: null,
   filter: "all",
   search: "",
-  collapsed: new Map(), // 폴더 → 접었는지
-  more: new Set(), // 줄 수 제한 없이 펼친 폴더
-  onlyMarked: false, // 중요 표시된 항목만 보기
+  collapsed: new Map(), // folder → collapsed or not
+  more: new Set(), // folders expanded without the row limit
+  onlyMarked: false, // show only important-marked items
   found: null,
   listRequest: 0,
   compareRequest: 0,
@@ -1868,7 +1868,7 @@ function showProjectTab(tab) {
 $tabCalendar.addEventListener("click", () => showProjectTab("calendar"));
 $tabHistory.addEventListener("click", () => showProjectTab("history"));
 
-/** 달력 등 다른 곳에서 특정 회차를 바로 열 때 쓴다. */
+/** Used to open a specific snapshot directly from elsewhere, such as the calendar. */
 function openHistory(id) {
   historyState.selected = id;
   historyState.base = null;
@@ -1909,7 +1909,7 @@ async function refreshSnapshots() {
     historyState.snaps = snaps;
     const valid = snaps.filter((s) => !s.damaged);
     $tabHistoryCount.textContent = snaps.length > 0 ? String(snaps.length) : "";
-    // 보던 회차가 지워졌으면 가장 최근 회차를 보여준다.
+    // If the viewed snapshot was deleted, show the most recent one.
     const keep = valid.some((s) => s.id === historyState.selected);
     if (!keep) {
       historyState.selected = valid.length > 0 ? valid[0].id : null;
@@ -2041,7 +2041,7 @@ function renderHistoryDetail() {
   const snap = historyState.snaps.find((s) => s.id === found.snapshot_id);
   const parts = [];
 
-  // 머리: 회차, 비교 기준, 이 회차로 할 수 있는 일
+  // Header: snapshot, comparison base, actions for this snapshot
   const head = scopeElement("div", "history-head", "");
   const title = scopeElement("div", "history-title", "");
   title.append(scopeElement("span", "history-id", `#${found.snapshot_id}`));
@@ -2080,7 +2080,7 @@ function renderHistoryDetail() {
   parts.push(head);
   parts.push(memoButton);
 
-  // 요약 숫자
+  // Summary counts
   const files = found.changes.filter((c) => !c.is_folder);
   const sum = (list, key) => list.reduce((total, c) => total + (c[key] || 0), 0);
   const byKind = (kind) => files.filter((c) => c.kind === kind);
@@ -2103,7 +2103,7 @@ function renderHistoryDetail() {
     return;
   }
 
-  // 필터와 검색. 고른 종류의 파일이 없는 회차로 넘어오면 그 버튼이 사라지므로 전체로 되돌린다.
+  // Filter and search. Moving to a snapshot without files of the chosen kind hides that button, so reset to all.
   if (historyState.filter !== "all" && !found.changes.some((c) => c.kind === historyState.filter)) {
     historyState.filter = "all";
   }
@@ -2227,7 +2227,7 @@ function renderChangeGroups() {
   $groups.replaceChildren(...parts);
 }
 
-// 줄 단위 비교를 할 수 없는 파일. 문서·이미지·압축·실행 파일은 내용이 글자가 아니다.
+// Files that cannot be compared line by line. Documents, images, archives and executables are not text.
 const NO_COMPARE_EXT = new Set([
   "xlsx", "xls", "xlsm", "xlsb", "pptx", "ppt", "docx", "doc", "hwp", "hwpx", "pdf", "odt", "ods", "odp",
   "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tif", "tiff", "psd", "ai",
@@ -2236,7 +2236,7 @@ const NO_COMPARE_EXT = new Set([
   "mp3", "mp4", "avi", "mov", "wav", "wmv", "mkv", "ttf", "otf", "woff", "woff2", "eot",
 ]);
 
-// 2026-12-10: 회차에서 꺼내 연결된 프로그램으로 여는 형식. 서버 쪽 목록과 같게 둔다.
+// 2026-12-10: Formats extracted from a snapshot and opened with the associated program. Kept in sync with the server-side list.
 const OPEN_EXT = new Set([
   "xlsx", "xls", "xlsm", "xlsb", "csv", "pptx", "ppt", "pptm", "docx", "doc", "docm", "rtf",
   "hwp", "hwpx", "pdf", "odt", "ods", "odp", "txt", "png", "jpg", "jpeg", "gif", "bmp", "webp",
@@ -2249,7 +2249,7 @@ function canOpenFile(path) {
   return dot >= 0 && OPEN_EXT.has(name.slice(dot + 1));
 }
 
-// 2026-12-10: 회차의 파일을 읽기 전용 사본으로 연다. 원본과 보관소는 바꾸지 않는다.
+// 2026-12-10: Opens a snapshot file as a read-only copy. The original and the storage folder are unchanged.
 async function openSnapshotFile(snapshotId, path) {
   toast(t("여는 중입니다…"));
   try {
@@ -2259,7 +2259,7 @@ async function openSnapshotFile(snapshotId, path) {
   }
 }
 
-/** 삭제된 파일은 변경 전 회차, 그 밖에는 이 회차의 파일을 연다. */
+/** Deleted files open from the snapshot before the change; others from this snapshot. */
 function openChangedFile(change) {
   const { found } = historyState;
   if (!found) return;
@@ -2329,7 +2329,7 @@ function buildChangeItem(change, maxSize) {
 
   const actions = scopeElement("span", "row-actions", "");
   const openable = !comparable && canOpenFile(change.path);
-  // 2026-12-10: 비교할 수 없는 문서는 내용 보기 대신 파일 열기 버튼을 둔다.
+  // 2026-12-10: Documents that cannot be compared get an open-file button instead of a content view.
   const view = openable
     ? actionButton(t("파일 열기"), "row-action", () => openChangedFile(change), t("이 회차의 파일을 연결된 프로그램으로 읽기 전용으로 엽니다"))
     : actionButton(t("내용 보기"), "row-action", () => openDiffIfComparable(found.snapshot_id, change.path, found.base_id));
@@ -2359,7 +2359,7 @@ async function addProject() {
     if (!picked) return;
     const pathAtStart = state.selectedPath;
     const viewAtStart = state.view;
-    // 2026-12-10: 보관소에 이 폴더의 예전 이력이 있으면 이어갈지 묻는다.
+    // 2026-12-10: If the storage folder has earlier history for this folder, ask whether to continue it.
     let continueId = null;
     let found = [];
     try {
@@ -2377,7 +2377,7 @@ async function addProject() {
     if (continueId) toast(t("이어서 등록됨: {name}", { name: info.name }));
     else toast(t("등록됨: {name}", { name: info.name }));
     await refreshProjects();
-    // 기다리는 동안 다른 화면으로 옮겼거나 창을 열었으면 화면을 바꾸지 않는다.
+    // If the screen changed or a dialog opened while waiting, leave the screen as is.
     const moved = state.selectedPath !== pathAtStart || state.view !== viewAtStart;
     const modalOpen = document.querySelector(".diff-modal:not(.hidden):not(#task-popup)");
     if (!moved && !modalOpen) await showProject(info.path);
@@ -2409,7 +2409,7 @@ async function manualSnap() {
   }
 }
 
-// ---- 프로그램 정보 ----
+// ---- About ----
 
 const $aboutModal = document.getElementById("about-modal");
 
@@ -2538,7 +2538,7 @@ $unregisterModal.addEventListener("change", renderUnregister);
 $unregisterConfirm.addEventListener("input", renderUnregister);
 $btnUnregisterRun.addEventListener("click", runUnregister);
 
-// ---- 원본소스 이관 ----
+// ---- Original source move ----
 
 const $srcMoveModal = document.getElementById("srcmove-modal");
 const $btnSrcMoveRun = document.getElementById("btn-srcmove-run");
@@ -2624,7 +2624,7 @@ async function runSourceMove() {
     notes.push(...out.warnings.map(displayText));
     if (notes.length > 0) alert(t("{name} 이관을 마쳤습니다.\n\n{v}", { name, v: notes.join("\n") }));
     else toast(t("{name}: {path} 로 옮겼습니다", { name, path: displayPath(out.path) }));
-    // 2026-12-03: 목록을 새로 읽기 전에 선택을 새 경로로 바꿔야 옛 경로가 사라졌다고 홈으로 나가지 않는다.
+    // 2026-12-03: The selection must switch to the new path before reloading the list, or the missing old path sends it back home.
     if (state.selectedPath === path) state.selectedPath = out.path;
     await refreshProjects();
   } catch (e) {
@@ -2643,18 +2643,18 @@ $btnSrcMoveRun.addEventListener("click", runSourceMove);
 
 const rollbackModalState = {
   open: false,
-  path: null,          // 창을 열 때 고정한 대상 프로젝트. 선택이 바뀌어도 유지한다.
-  request: 0,          // 이전 창의 늦은 조회 결과를 구분하기 위한 번호.
+  path: null,          // Target project fixed when the dialog opens. Kept even if the selection changes.
+  request: 0,          // Number that distinguishes late query results from an earlier dialog.
   snapshotId: null,
   busy: false,
-  mode: null,          // 'files' | 'full'. 실수로 전체를 되돌리지 않도록 직접 고르게 한다.
+  mode: null,          // 'files' | 'full'. Chosen explicitly so a full rollback is not done by mistake.
   loaded: false,
   files: [],           // [{path, kind: 'create'|'modify'|'delete', folder}, ...]
-  selected: new Set(), // 파일별 롤백에서 체크한 경로 집합.
-  damaged: new Set(),  // 백업 데이터가 손상돼 복원할 수 없는 경로.
+  selected: new Set(), // Set of paths checked for per-file rollback.
+  damaged: new Set(),  // Paths that cannot be restored because their backup data is damaged.
   search: "",
   filter: "all",       // 'all' | 'modify' | 'create' | 'delete'
-  protectedSet: new Set(), // 복원 방지(guard) 로 보호된 경로. 체크박스 비활성.
+  protectedSet: new Set(), // Paths covered by restore protection (guard). Checkbox disabled.
 };
 const $rollbackModal = document.getElementById("rollback-modal");
 const $rollbackTargetId = document.getElementById("rollback-target-id");
@@ -2673,8 +2673,8 @@ function setRollbackWarning(lines) {
   $rollbackWarning.classList.toggle("hidden", lines.length === 0);
 }
 
-/** `onlyPath` 를 넘기면 그 파일만 선택한 파일별 롤백으로 연다. */
-/** 중간에 멈춘 롤백이 있으면 알리고 true. 이 상태에서는 다른 복원·삭제를 시작하지 않는다. */
+/** With `onlyPath`, opens per-file rollback with only that file selected. */
+/** Notifies and returns true if a rollback stopped midway. No other restore or delete starts in this state. */
 function blockedByPendingRestore() {
   const info = state.projects.find((p) => p.path === state.selectedPath);
   if (!info || !info.restore_pending) return false;
@@ -2729,7 +2729,7 @@ async function openRollbackModal(id, onlyPath = null) {
     const note = detail && detail.note ? noteText(detail.note) : "";
     $rollbackMeta.textContent = `${when} · ${note}`;
 
-    // 보호 목록 반영 — 이 파일들은 체크박스 비활성 + 복구 안 됨
+    // Apply the protection list: these files get disabled checkboxes and are not restored
     rollbackModalState.protectedSet = new Set(preview.protected || []);
 
     rollbackModalState.damaged = new Set(preview.damaged);
@@ -2775,7 +2775,7 @@ async function openRollbackModal(id, onlyPath = null) {
       rollbackModalState.mode = "files";
       if (rollbackModalState.files.some((f) => f.path === onlyPath)) {
         if (isRollbackSelectable(onlyPath)) rollbackModalState.selected.add(onlyPath);
-        // 많은 파일 중에서도 고른 파일이 보이도록 검색해 둔다.
+        // Search for the chosen file so it is visible among many files.
         rollbackModalState.search = onlyPath;
         $rollbackSearch.value = onlyPath;
       } else {
@@ -2806,7 +2806,7 @@ function isRollbackSelectable(path) {
   return !rollbackModalState.protectedSet.has(path) && !rollbackModalState.damaged.has(path);
 }
 
-/** 필터와 검색에 맞는 항목. */
+/** Items matching the filter and search. */
 function rbVisible() {
   const { files, filter, search } = rollbackModalState;
   const text = search.trim().replaceAll("\\", "/").toLowerCase();
@@ -2908,7 +2908,7 @@ async function toggleGuard(path) {
         reason: null,
       });
       protectedSet.add(path);
-      // 보호 등록 즉시 체크 해제 — 어차피 롤백 영향 없으니 UX 일관성
+      // Uncheck immediately on protection; rollback does not affect it anyway, so the UI stays consistent
       rollbackModalState.selected.delete(path);
       toast(t("복원 방지 등록됨: {path}", { path }));
     }
@@ -2919,7 +2919,7 @@ async function toggleGuard(path) {
 }
 
 function rbRerender() {
-  // 목록을 다시 그려도 보던 위치를 유지한다.
+  // Keep the scroll position when redrawing the list.
   const list = $rollbackFilelist.querySelector(".rb-list");
   const top = list ? list.scrollTop : 0;
   $rollbackFilelist.innerHTML = rbRenderList();
@@ -2958,17 +2958,17 @@ function closeRollbackModal() {
   $rollbackModal.setAttribute("aria-hidden", "true");
 }
 
-/** 복원 결과: 실제로 쓰고 지운 개수와 바꾸기 전 상태를 보존한 회차. */
+/** Restore result: counts actually written and deleted, and the snapshot holding the prior state. */
 function restoreSummary(out) {
   const parts = [t("쓴 파일 {v}개", { v: out.restored ?? 0 }), t("지운 파일 {v}개", { v: out.deleted ?? 0 })];
   parts.push(out.autosave_id ? t("바꾸기 전 상태는 #{autosave_id}에 보존", { autosave_id: out.autosave_id }) : t("바꾸기 전 상태는 이미 최신 회차에 있음"));
   return ` · ${parts.join(" · ")}`;
 }
 
-/** 일부만 복원됐으면 실패한 파일을 알리고 true 를 반환한다. */
+/** If only part was restored, reports the failed files and returns true. */
 function alertRestoreFailures(task, out) {
   if (out.failed.length === 0) return false;
-  // 2026-12-08: 백엔드 실패 문구는 화면 언어로 온다. "(건너뜀)" 과 "(skipped)" 를 모두 건너뛴 파일로 본다.
+  // 2026-12-08: Backend failure messages arrive in the UI language. Both the Korean and English "(skipped)" suffixes mark skipped files.
   const skipMark = / \((?:건너뜀|skipped)\)/;
   const skipped = out.failed.filter((f) => skipMark.test(f));
   const failed = out.failed.filter((f) => !skipMark.test(f));
@@ -2999,7 +2999,7 @@ async function confirmRollback() {
   if (id == null || !projectPath || rollbackModalState.busy) return;
   const { mode } = rollbackModalState;
   if (mode !== "files" && mode !== "full") return;
-  // 파일별 롤백은 모두 골랐더라도 고른 항목만 보낸다. 미리보기 뒤에 바뀐 파일은 건드리지 않는다.
+  // Per-file rollback sends only the chosen items even if all are chosen. Files changed after the preview are not touched.
   const partial = mode === "files";
   const selectedPaths = partial ? rbSelectedPaths() : [];
   if (partial && selectedPaths.length === 0) return;
@@ -3053,7 +3053,7 @@ $rollbackSearch.addEventListener("input", () => {
   if (rollbackModalState.files.length > 0) rbRerender();
 });
 
-// ---- 선택 복구 체크박스·필터 이벤트 위임 ----
+// ---- Selective restore checkbox and filter event delegation ----
 $rollbackFilelist.addEventListener("change", (e) => {
   const t = e.target;
   if (!t) return;
@@ -3083,7 +3083,7 @@ $rollbackFilelist.addEventListener("click", (e) => {
   }
 });
 
-// ---- 되돌리기 / 다시하기 ----
+// ---- Undo / redo ----
 
 const $btnUndoRestore = document.getElementById("btn-undo-restore");
 const $btnRedoRestore = document.getElementById("btn-redo-restore");
@@ -3245,7 +3245,7 @@ function renderDiff(diff) {
       ? `(#${diff.previous_snapshot_id} → #${diff.snapshot_id})`
       : t("(스냅샷 #{snapshot_id})", { snapshot_id: diff.snapshot_id });
 
-  // 유니파이드 뷰 레거시 클래스는 제거 — 신 뷰는 자체 배경 처리
+  // Remove the legacy unified view class; the new view handles its own background
   $diffBody.className = "diff-body";
   $diffBody.innerHTML = "";
 
@@ -3266,7 +3266,7 @@ function renderDiff(diff) {
     return;
   }
 
-  // modified (기본)
+  // modified (default)
   renderSplitDiff(diff);
 }
 
@@ -3277,7 +3277,7 @@ function renderSplitDiff(diff) {
     return;
   }
 
-  // 좌/우 라인 배열 구성
+  // Build left/right line arrays
   const left = [];
   const right = [];
   for (const h of hunks) {
@@ -3293,7 +3293,7 @@ function renderSplitDiff(diff) {
       left.push({ lineNo: null, text: "", cls: "placeholder" });
       right.push({ lineNo: h.line_after, text, cls: "insert" });
     } else {
-      // 알 수 없는 kind — context 처럼 양쪽에
+      // Unknown kind: put on both sides like context
       left.push({ lineNo: h.line_before, text, cls: "context" });
       right.push({ lineNo: h.line_after, text, cls: "context" });
     }
@@ -3317,7 +3317,7 @@ function renderSplitDiff(diff) {
   split.appendChild(rightPane);
   $diffBody.appendChild(split);
 
-  // 동기화 스크롤 (세로 + 가로)
+  // Synchronized scrolling (vertical + horizontal)
   const leftBody = leftPane.querySelector(".diff-pane-body");
   const rightBody = rightPane.querySelector(".diff-pane-body");
   let syncing = false;
@@ -3326,7 +3326,7 @@ function renderSplitDiff(diff) {
     syncing = true;
     to.scrollTop = from.scrollTop;
     to.scrollLeft = from.scrollLeft;
-    // 다음 프레임에 플래그 해제 (연쇄 이벤트 방지)
+    // Clear the flag on the next frame (prevents chained events)
     requestAnimationFrame(() => {
       syncing = false;
     });
@@ -3334,7 +3334,7 @@ function renderSplitDiff(diff) {
   leftBody.addEventListener("scroll", () => mirror(leftBody, rightBody));
   rightBody.addEventListener("scroll", () => mirror(rightBody, leftBody));
 
-  // 연속으로 바뀐 줄을 한 곳으로 묶는다.
+  // Group consecutive changed lines into one hunk.
   const blocks = [];
   left.forEach((ln, i) => {
     if (ln.cls === "context") return;
@@ -3367,7 +3367,7 @@ function buildPane(side, headerText, lines) {
   return pane;
 }
 
-// ---- 내용 보기 창의 변경된 곳 이동 ----
+// ---- Change navigation in the content view ----
 
 const $btnDiffNext = document.getElementById("btn-diff-next");
 const diffNav = { blocks: [], bodies: [], index: -1 };
@@ -3409,7 +3409,7 @@ function moveDiffNav(step) {
   const body = diffNav.bodies[0];
   const row = body.children[block.start];
   if (row) {
-    // 다른 쪽은 스크롤 동기화로 따라온다.
+    // The other side follows through scroll sync.
     body.scrollTop = Math.max(0, row.offsetTop - body.clientHeight / 3);
   }
   updateDiffNavLabel();
@@ -3422,7 +3422,7 @@ window.addEventListener("keydown", (e) => {
   moveDiffNav(e.shiftKey ? -1 : 1);
 });
 
-// ---- 내용 보기 창의 크기 ----
+// ---- Content view size ----
 
 const $btnDiffSize = document.getElementById("btn-diff-size");
 
@@ -3450,8 +3450,8 @@ try {
   applyDiffSize(false);
 }
 
-// ---- 내용 보기 창의 복사 ----
-// 줄 번호와 빈 자리 줄은 빼고 코드만 복사한다. 선택은 한쪽 창 안에서만 된다.
+// ---- Content view copy ----
+// Copies only code, without line numbers and placeholder lines. Selection stays within one pane.
 
 let activeCodeBody = null;
 
@@ -3552,7 +3552,7 @@ function buildDiffLine(lineNo, text, cls) {
 
   const t = document.createElement("span");
   t.className = "diff-text";
-  // placeholder 는 공백 한 칸으로 라인 높이 유지
+  // A placeholder keeps the line height with a single space
   t.textContent = cls === "placeholder" ? " " : text != null ? text : "";
 
   line.appendChild(no);
@@ -3573,14 +3573,14 @@ function renderSinglePane(content, kindClass, headerText) {
   body.className = "diff-pane-body";
 
   const text = content != null ? String(content) : "";
-  // 빈 콘텐츠 처리
+  // Handle empty content
   if (text.length === 0) {
     const empty = document.createElement("div");
     empty.className = "diff-empty";
     empty.textContent = t("(내용 없음)");
     body.appendChild(empty);
   } else {
-    // 마지막이 개행으로 끝나면 split 에서 생기는 꼬리 빈 라인 제거
+    // Drop the trailing empty line split produces when the text ends with a newline
     const raw = text.endsWith("\n") ? text.slice(0, -1) : text;
     const lines = raw.split("\n");
     const frag = document.createDocumentFragment();
@@ -3605,7 +3605,7 @@ function closeDiff() {
   $diffBody.innerHTML = "";
 }
 
-/** 회차에 적힌 파일을 탐색기로 연다. `folder` 면 그 파일이 들어 있는 폴더를 연다. */
+/** Opens a file listed in a snapshot in Explorer. With `folder`, opens the folder containing it. */
 async function revealProjectItem(rel, folder) {
   if (!state.selectedPath || !rel) return;
   try {
@@ -3640,7 +3640,7 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
-// ---- 캘린더 로직 ----
+// ---- Calendar logic ----
 
 function pad2(n) {
   return n < 10 ? "0" + n : String(n);
@@ -3651,7 +3651,7 @@ function monthLabel(year, month) {
   return `${year}년 ${month}월`;
 }
 
-// 현재 calState.year/month 로 서버 데이터 조회 후 그리드 렌더
+// Query server data for the current calState.year/month and render the grid
 async function loadCalendar() {
   const request = (calState.request = (calState.request || 0) + 1);
   if (!calState.data) {
@@ -3673,19 +3673,19 @@ async function loadCalendar() {
   }
 }
 
-// 월의 마지막 일 수 (year, month 는 1~12)
+// Number of days in the month (year, month is 1-12)
 function daysInMonth(year, month) {
   return new Date(year, month, 0).getDate();
 }
 
-// (year, month, day) 를 "YYYY-MM-DD" 문자열로 (로컬 계산, Date 파싱 아님)
+// (year, month, day) to a "YYYY-MM-DD" string (computed locally, no Date parsing)
 function fmtDate(year, month, day) {
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
-// 주어진 연·월의 1일이 일요일 기준 몇 번째 열에 오는지 (0=일, 6=토)
+// Column (0=Sun, 6=Sat) of the 1st of the given year and month, weeks starting on Sunday
 function firstWeekdayIndex(year, month) {
-  // Date 를 로컬 타임존으로 만들지만, "요일" 자체는 시간대 영향 받지 않음
+  // The Date is built in the local time zone, but the weekday itself is unaffected by time zones
   return new Date(year, month - 1, 1).getDay();
 }
 
@@ -3697,7 +3697,7 @@ function renderCalendar(data) {
   const dim = daysInMonth(year, month);
   const firstCol = firstWeekdayIndex(year, month);
 
-  // 앞쪽 패딩용 이전 달
+  // Previous month for leading padding
   let prevYear = year;
   let prevMonth = month - 1;
   if (prevMonth < 1) {
@@ -3706,7 +3706,7 @@ function renderCalendar(data) {
   }
   const prevDim = daysInMonth(prevYear, prevMonth);
 
-  // 뒤쪽 패딩용 다음 달
+  // Next month for trailing padding
   let nextYear = year;
   let nextMonth = month + 1;
   if (nextMonth > 12) {
@@ -3714,7 +3714,7 @@ function renderCalendar(data) {
     nextYear = year + 1;
   }
 
-  // 총 42칸 (6주 x 7일)
+  // 42 cells total (6 weeks x 7 days)
   const cells = [];
   for (let i = 0; i < firstCol; i++) {
     const day = prevDim - firstCol + 1 + i;
@@ -3780,14 +3780,14 @@ function activityLevel(count) {
 
 async function selectDate(date) {
   calState.selectedDate = date;
-  // 선택 표시만 갱신 (전체 재조회 불필요)
+  // Update only the selection mark (no full reload needed)
   if (calState.data) renderCalendar(calState.data);
-  // 사용자가 날짜를 클릭한 시점이므로 하단 상세를 자동으로 펼친다
+  // A date was just clicked, so expand the detail pane below automatically
   if ($dayDetail) $dayDetail.open = true;
   await renderDayDetail(date);
 }
 
-// 2026-12-08: 홈 달력 날짜 상세에서 펼쳐 둔 스냅샷 목록 ("날짜|프로젝트 경로").
+// 2026-12-08: Snapshot lists expanded in the home calendar day details ("date|project path").
 const daySnapOpen = new Set();
 
 async function renderDayDetail(date) {
@@ -3817,7 +3817,7 @@ async function renderDayDetail(date) {
 
       const det = document.createElement("details");
       det.className = "day-snap-details";
-      // 2026-12-08: 기본은 접고, 사용자가 펼친 목록만 새로 그릴 때 다시 펼친다.
+      // 2026-12-08: Collapsed by default; only lists the user expanded are re-expanded on redraw.
       const openKey = `${date}|${p.project_path}`;
       det.open = daySnapOpen.has(openKey);
       det.addEventListener("toggle", () => {
@@ -3857,7 +3857,7 @@ async function renderDayDetail(date) {
   }
 }
 
-// "2026-11-12T15:42:03+09:00" 혹은 "2026-11-12 15:42:03" 에서 시각만 뽑기
+// Extract only the time from "2026-11-12T15:42:03+09:00" or "2026-11-12 15:42:03"
 function extractTime(ts) {
   if (!ts) return "";
   const s = String(ts);
@@ -3922,7 +3922,7 @@ async function initCalendar() {
     calState.selectedDate = n.date;
     await loadCalendar();
   } catch (e) {
-    // now 가 없어도 치명적이진 않음 — 로컬 폴백
+    // Missing now is not fatal: fall back to local
     const d = new Date();
     calState.year = d.getFullYear();
     calState.month = d.getMonth() + 1;
@@ -3932,7 +3932,7 @@ async function initCalendar() {
   }
 }
 
-// 2026-12-08: 트레이에 둔 채 자정을 넘기면 화면의 오늘이 전날로 남으므로, 주기적으로와 창이 다시 보일 때 날짜를 확인한다.
+// 2026-12-08: Left in the tray past midnight, the screen's today stays on the previous day, so the date is checked periodically and when the window becomes visible again.
 const DATE_CHECK_INTERVAL_MS = 60 * 1000;
 
 async function checkDateRollover() {
@@ -3947,7 +3947,7 @@ async function checkDateRollover() {
   const prev = calState.today;
   const prevYm = prev.slice(0, 7);
   calState.today = n.date;
-  // 2026-12-08: 전날을 보고 있던 경우에만 새 날짜로 옮기고, 다른 달·날을 보고 있으면 그대로 둔다.
+  // 2026-12-08: Moves to the new date only if the previous day was being viewed; another month or day stays as is.
   if (`${calState.year}-${String(calState.month).padStart(2, "0")}` === prevYm) {
     const [y, m] = n.date.split("-").map((x) => parseInt(x, 10));
     calState.year = y;
@@ -3969,7 +3969,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("focus", checkDateRollover);
 
-// ---- 이벤트 바인딩 ----
+// ---- Event binding ----
 
 document.getElementById("btn-add").addEventListener("click", addProject);
 document.getElementById("btn-refresh").addEventListener("click", refreshProjects);
@@ -3995,7 +3995,7 @@ $diffModal.addEventListener("click", (e) => {
   if (e.target && e.target.dataset && e.target.dataset.close === "1") closeDiff();
 });
 
-// 이벤트 모달
+// Event dialog
 $btnEventSave.addEventListener("click", saveEventModal);
 $btnEventDelete.addEventListener("click", deleteEventModal);
 $eventModal.addEventListener("click", (e) => {
@@ -4004,7 +4004,7 @@ $eventModal.addEventListener("click", (e) => {
 document.getElementById("btn-event-cancel").addEventListener("click", closeEventModal);
 document.getElementById("btn-event-cancel2").addEventListener("click", closeEventModal);
 
-// 날짜 설정 모달
+// Date settings dialog
 $btnDatesSave.addEventListener("click", saveDatesModal);
 $datesModal.addEventListener("click", (e) => {
   if (e.target && e.target.dataset && e.target.dataset.closeDates === "1") closeDatesModal();
@@ -4012,7 +4012,7 @@ $datesModal.addEventListener("click", (e) => {
 document.getElementById("btn-dates-cancel").addEventListener("click", closeDatesModal);
 document.getElementById("btn-dates-cancel2").addEventListener("click", closeDatesModal);
 
-// 별명 모달
+// Alias dialog
 $btnRenameSave.addEventListener("click", saveRenameModal);
 $renameModal.addEventListener("click", (e) => {
   if (e.target && e.target.dataset && e.target.dataset.closeRename === "1") closeRenameModal();
@@ -4026,7 +4026,7 @@ $renameInput.addEventListener("keydown", (e) => {
   }
 });
 
-// 프로젝트 전용 달력 네비 + 일정 추가/설정 버튼
+// Project calendar navigation + add event / settings buttons
 $projCalPrev.addEventListener("click", projCalPrev);
 $projCalNext.addEventListener("click", projCalNext);
 $projCalToday.addEventListener("click", projCalToday);
@@ -4034,7 +4034,7 @@ $projCalCollect.addEventListener("click", toggleCollect);
 $btnAddEvent.addEventListener("click", () => openEventModal(null));
 $btnSetDates.addEventListener("click", openDatesModal);
 
-// ---- 설정 모달 (중앙 저장소) ----
+// ---- Settings dialog (central storage) ----
 
 const settingsModalState = { open: false };
 const $settingsModal = document.getElementById("settings-modal");
@@ -4084,7 +4084,7 @@ async function changeAutostart() {
   } catch (e) {
     toast(t("자동 실행 설정 실패: {e}", { e }), true);
   }
-  // 실패했거나 일부만 바뀐 경우에도 실제 윈도우 설정을 표시한다.
+  // Show the actual Windows setting even on failure or partial change.
   await refreshAutostart();
 }
 
@@ -4139,7 +4139,7 @@ $settingsNotify.addEventListener("change", async () => {
   }
 });
 
-/** `first` 는 설정 창을 막 열었을 때. 그 밖에는 입력 중인 값을 지우지 않는다. */
+/** `first` means the settings dialog was just opened. Otherwise values being typed are not cleared. */
 async function refreshSettingsView(first = false) {
   if (first) await refreshLockSettings();
   await refreshStartupSetting();
@@ -4171,7 +4171,7 @@ async function refreshSettingsView(first = false) {
   } catch (e) {
     $settingsCentralStatus.textContent = t("설정 조회 실패: {e}", { e });
   }
-  // 현재 선택된 프로젝트의 복원 방지 목록도 함께 갱신
+  // Also refresh the restore protection list of the selected project
   await renderGuardList();
 }
 
@@ -4321,7 +4321,7 @@ async function pickCentralFolder() {
   try {
     const picked = await invoke("pick_central_folder");
     if (!picked) return;
-    // 옮긴 보관소를 고른 것이면 새로 시작하지 않고 기존 이력에 연결한다.
+    // If a moved storage folder was chosen, link it to the existing history instead of starting fresh.
     const plan = await invoke("preview_reconnect", { path: picked });
     if (plan.projects.length > 0) {
       showReconnect(plan);
@@ -4366,7 +4366,7 @@ async function applyCentralChange(path, mode) {
   if (state.selectedPath) await selectProject(state.selectedPath);
 }
 
-/** 보관소 백업 중이면 알리고 true. 보관소를 바꾸는 작업은 백업이 끝난 뒤에 한다. */
+/** Notifies and returns true if a storage folder backup is running. Storage folder changes wait for it to finish. */
 function blockedByStoreBackup() {
   if (!(backupState.view && backupState.view.running)) return false;
   alert(t("보관소 백업 중입니다. 백업이 끝나거나 멈춘 뒤 다시 시도하세요."));
@@ -4490,7 +4490,7 @@ document.getElementById("btn-settings").addEventListener("click", openSettingsMo
 document.getElementById("btn-settings-cancel").addEventListener("click", closeSettingsModal);
 document.getElementById("btn-settings-close2").addEventListener("click", closeSettingsModal);
 
-// 복원 방지 (설정 섹션)
+// Restore protection (settings section)
 document
   .getElementById("btn-settings-guard-add-file")
   .addEventListener("click", () => addGuardFromSettings("file"));
@@ -4551,14 +4551,14 @@ document.addEventListener("keydown", (e) => {
   if (diffState.open) { closeDiff(); return; }
 });
 
-// ---- 작업 팝업 ----
+// ---- Task popup ----
 
 const $taskPopup = document.getElementById("task-popup");
 const $taskPopupList = document.getElementById("task-popup-list");
 const $taskMiniList = document.getElementById("task-mini-list");
 const $btnTaskMinimize = document.getElementById("btn-task-minimize");
 const tasks = new Map();
-const TASK_SHOW_DELAY = 400; // 금방 끝나는 작업은 표시하지 않는다.
+const TASK_SHOW_DELAY = 400; // Tasks that finish quickly are not shown.
 const TASK_PHASES = {
   count: t("스캔 중"),
   check: t("회차 확인 중"),
@@ -4591,7 +4591,7 @@ function createTaskRow(p) {
   bar.setAttribute("aria-label", p.title);
   const detail = make("div", "task-detail");
   const task = { row, phase, file, bar, detail, mini: p.background, visible: false };
-  // 작게 보던 작업은 누르면 다시 크게 본다.
+  // Clicking a minimized task shows it large again.
   const expand = make("button", "task-expand ghost-sm");
   expand.type = "button";
   expand.textContent = t("크게 보기");
@@ -4631,8 +4631,8 @@ listen("task-progress", (evt) => {
   const p = evt.payload;
   if (!tasks.has(p.id)) tasks.set(p.id, createTaskRow(p));
   const { phase, file, bar, detail } = tasks.get(p.id);
-  // 변경 확인과 복원 준비에서도 같은 단계를 거치므로 전체 작업에 맞는 이름을 쓴다.
-  // 2026-12-08: 작업 제목은 백엔드가 화면 언어로 보낸다. 한국어·영어 낱말을 모두 본다.
+  // Change checks and restore preparation go through the same stages, so use a name for the whole task.
+  // 2026-12-08: The backend sends the task title in the UI language. Match both Korean and English words.
   phase.textContent = p.phase === "scan" && !/스냅샷|재등록|보관소|(?:first|manual) snapshot|storage/i.test(p.title)
     ? t("파일 확인 중")
     : TASK_PHASES[p.phase];
@@ -4642,11 +4642,11 @@ listen("task-progress", (evt) => {
   }
 
   if (p.phase === "count") {
-    bar.removeAttribute("value"); // 전체 크기를 알기 전에는 퍼센트를 표시하지 않는다.
+    bar.removeAttribute("value"); // No percentage is shown until the total size is known.
     detail.textContent = t("파일 {files}개 · 용량 {size}", { files: p.files.toLocaleString(), size: formatBytes(p.bytes) });
     return;
   }
-  // 큰 파일이 있어도 실제 진행에 가깝도록, 전체 용량을 알면 용량을 기준으로 계산한다.
+  // When the total size is known, compute by size so large files track real progress.
   let ratio = 1;
   if (p.total_bytes > 0) ratio = p.bytes / p.total_bytes;
   else if (p.total_files > 0) ratio = p.files / p.total_files;
@@ -4672,7 +4672,7 @@ listen("task-finished", (evt) => {
   renderTasks();
 });
 
-// 2026-12-10: 종료를 누른 뒤 꺼질 때까지 안내한다.
+// 2026-12-10: Shows a notice from pressing quit until the app exits.
 listen("app-quitting", () => {
   toast(t("종료합니다. 진행 중인 작업이 있으면 끝난 뒤 자동으로 종료됩니다."));
 });
@@ -4683,7 +4683,7 @@ listen("quit-blocked", () => {
 
 listen("backup-status-changed", async () => {
   await refreshBackupFailures();
-  // 실행 중에 보관소가 없어졌거나 돌아왔으면 프로젝트 목록의 표시도 바꾼다.
+  // If a storage folder disappeared or came back while running, update the project list too.
   if (await checkMissingStore()) await refreshProjects();
 });
 
@@ -4715,7 +4715,7 @@ function scheduleSnapshotRefresh(path) {
   }, 800);
 }
 
-// ---- 최초 확정 / 백업 제외 ----
+// ---- Initial confirmation / backup excludes ----
 
 const $scopeModal = document.getElementById("scope-modal");
 const $scopeSelect = document.getElementById("scope-select");
@@ -4735,8 +4735,8 @@ const scopeState = {
   path: null,
   awaiting: false,
   root: null,
-  expanded: new Set(), // 펼친 폴더 경로
-  excluded: new Map(), // 소문자 경로 → 저장할 경로
+  expanded: new Set(), // expanded folder paths
+  excluded: new Map(), // lowercase path → path to save
   plan: null,
 };
 
@@ -4765,11 +4765,11 @@ function buildScopeTree(files) {
   return root;
 }
 
-// 제외 규칙: 경로는 "제외", 앞에 INCLUDE_PREFIX 를 붙인 경로는 "제외한 폴더 안의 예외(백업)".
-// 가장 가까운 상위의 규칙을 따른다. 백엔드의 PathFilter 와 같은 규칙이다.
+// Exclude rules: a path means "exclude"; a path prefixed with INCLUDE_PREFIX means "exception (backup) inside an excluded folder".
+// The nearest ancestor rule applies. Same rule as the backend PathFilter.
 const INCLUDE_PREFIX = "|";
 
-/** 이 항목에 직접 붙은 규칙: "ex", "in" 또는 null. */
+/** Rule attached directly to this item: "ex", "in" or null. */
 function scopeOwnRule(node) {
   if (!node || !node.path) return null;
   const key = node.path.toLowerCase();
@@ -4786,7 +4786,7 @@ function isScopeExcluded(node) {
   return false;
 }
 
-/** 각 항목 아래 제외된 파일 수와 용량을 한 번에 센다. 줄마다 다시 세면 큰 폴더에서 느려진다. */
+/** Counts excluded files and size under each item in one pass. Recounting per row is slow on large folders. */
 function scopeExcludedStats(root) {
   const stats = new Map();
   const visit = (node, inherited) => {
@@ -4813,7 +4813,7 @@ function scopeExcludedStats(root) {
 
 function setScopeIncluded(node, included) {
   const key = node.path.toLowerCase();
-  // 바꾼 항목과 그 안에 따로 지정한 규칙은 없애고, 상위 규칙과 다를 때만 새 규칙을 둔다.
+  // Drop rules on the changed item and inside it, and add a new rule only if it differs from the ancestor rule.
   for (const other of [...scopeState.excluded.keys()]) {
     const body = other.startsWith(INCLUDE_PREFIX) ? other.slice(1) : other;
     if (body === key || body.startsWith(`${key}/`)) scopeState.excluded.delete(other);
@@ -4830,18 +4830,18 @@ function scopeElement(tag, className, text) {
   return el;
 }
 
-/** 설명 칸: 이름으로 아는 종류와 빼도 되는지. 모르는 항목은 비워 둔다. */
+/** Description column: the kind known from the name and whether it can be dropped. Unknown items stay blank. */
 function scopeDescription(item) {
   const isFolder = Boolean(item.children);
   const suggestion = suggestionFor(item.path, isFolder);
-  // 추천 폴더 안의 하위 항목마다 같은 표시를 반복하지 않는다.
+  // The same mark is not repeated for each child of a suggested folder.
   if (suggestion && (suggestion.folder === null || suggestion.folder === item.path)) return suggestionChip(suggestion);
   if (suggestion) return null;
   const hint = isFolder ? SCOPE_FOLDER_HINTS[item.name.toLowerCase()] : null;
   return hint ? scopeElement("span", "suggest-chip suggest-info", hint) : null;
 }
 
-// 흔한 소스 폴더 이름. 빼도 되는지는 말하지 않고 무엇인지만 보여준다.
+// Common source folder names. Shows only what they are, not whether they can be dropped.
 const SCOPE_FOLDER_HINTS = {
   src: t("소스 코드"),
   app: t("소스 코드"),
@@ -4874,7 +4874,7 @@ function renderScope() {
   const rows = [];
   const addRows = (dir, depth, parentExcluded) => {
     const items = dir.children ? [...dir.children.values()] : [];
-    // 폴더를 먼저, 그 안에서는 큰 순서로 보여준다.
+    // Folders first, then larger items first within them.
     items.sort((a, b) => Boolean(b.children) - Boolean(a.children) || b.size - a.size || a.name.localeCompare(b.name));
     for (const item of items.slice(0, SCOPE_MAX_ROWS)) {
       const rule = scopeOwnRule(item);
@@ -4889,7 +4889,7 @@ function renderScope() {
       check.type = "checkbox";
       check.checked = !excluded;
       const off = stats.get(item).files;
-      // 안에 백업하는 것과 빼는 것이 섞여 있으면 반쯤 체크로 보여준다.
+      // Shown as half-checked when backed up and excluded items are mixed inside.
       check.indeterminate = isFolder && off > 0 && off < item.files;
       check.title = excluded
         ? (parentExcluded && !rule ? t("상위 폴더가 제외되어 있습니다. 체크하면 이 항목만 예외로 백업합니다") : t("체크하면 백업합니다"))
@@ -4915,7 +4915,7 @@ function renderScope() {
       }
 
       const desc = scopeElement("span", "scope-desc", "");
-      // 제외한 폴더의 하위 항목은 흐리게만 보여주고 같은 표시를 반복하지 않는다.
+      // Children of an excluded folder are only dimmed, without repeating the same mark.
       if (rule === "ex") desc.append(scopeElement("span", "suggest-chip suggest-off", tc("백업 제외", "chip")));
       else if (rule === "in") desc.append(scopeElement("span", "suggest-chip suggest-keep", t("예외로 백업")));
       else if (!excluded) {
@@ -4966,7 +4966,7 @@ function renderScope() {
     t("   |   제외 {off}개 · {size}", { off: off.toLocaleString(), size: formatBytes(offSize) });
 }
 
-/** 펼치거나 체크를 바꿔도 보던 위치를 유지한다. */
+/** Keeps the scroll position when expanding or toggling checks. */
 function renderScopeKeepingScroll() {
   const top = $scopeList.scrollTop;
   renderScope();
@@ -4992,7 +4992,7 @@ function setScopeBusy(busy) {
   $btnScopeBack.disabled = busy;
 }
 
-/** `preExclude` 를 주면 그 경로의 체크를 해제하고 들어 있는 폴더를 연 채로 보여준다. */
+/** With `preExclude`, unchecks that path and shows it with its containing folders expanded. */
 async function openScope(preExclude = null) {
   if (typeof preExclude !== "string") preExclude = null;
   if (!state.selectedPath || scopeState.open) return;
@@ -5034,7 +5034,7 @@ async function openScope(preExclude = null) {
       }
       if (node) {
         setScopeIncluded(node, false);
-        // 들어 있는 폴더를 모두 펼쳐 바로 보이게 한다.
+        // Expand all containing folders so it is visible right away.
         for (let n = node.parent; n && n.path; n = n.parent) scopeState.expanded.add(n.path);
         $scopeNotice.textContent = t("{preExclude} 의 체크를 해제해 두었습니다. 확인한 뒤 진행하세요.\n", { preExclude }) + $scopeNotice.textContent;
       }
@@ -5159,7 +5159,7 @@ async function submitScope() {
     }
   } catch (e) {
     setScopeBusy(false);
-    // 확인한 뒤 상태가 달라졌을 수 있으므로 다시 선택하고 확인하게 한다.
+    // The state may have changed since review, so select and review again.
     showScopeStep(false);
     alert(awaiting ? t("최초 확정 실패\n\n{e}", { e }) : t("저장 실패\n\n{e}", { e }));
   }
@@ -5173,7 +5173,7 @@ document.getElementById("btn-scope-cancel").addEventListener("click", closeScope
 $btnScopeBack.addEventListener("click", () => showScopeStep(false));
 $btnScopeNext.addEventListener("click", submitScope);
 
-// ---- 회차 조립 ----
+// ---- Snapshot assembly ----
 
 const $assembleModal = document.getElementById("assemble-modal");
 const $assembleForm = document.getElementById("assemble-form");
@@ -5188,7 +5188,7 @@ const assembleState = {
   open: false,
   busy: false,
   request: 0,
-  source: null, // { project: 폴더 경로 } 또는 { central: 프로젝트 번호 }
+  source: null, // { project: folder path } or { central: project number }
   plan: null,
   consent: null,
   done: false,
@@ -5271,7 +5271,7 @@ async function pickAssembleDest() {
   try {
     const dest = await invoke("pick_central_folder");
     if (!dest || request !== assembleState.request || assembleState.busy) return;
-    // 검사 결과는 조립할 폴더와 관계없으므로 폴더를 바꿔도 다시 검사하지 않는다.
+    // The check result does not depend on the target folder, so changing the folder does not recheck.
     $assembleDest.value = dest;
     updateAssemble();
   } catch (e) {
@@ -5368,7 +5368,7 @@ $btnAssembleOpen.addEventListener("click", async () => {
 document.getElementById("btn-assemble-close").addEventListener("click", closeAssemble);
 document.getElementById("btn-assemble-cancel").addEventListener("click", closeAssemble);
 
-// ---- 용량 관리 ----
+// ---- Space management ----
 
 const $storageModal = document.getElementById("storage-modal");
 const $storageSelect = document.getElementById("storage-select");
@@ -5392,10 +5392,10 @@ const storageState = {
   selected: new Set(),
   plan: null,
   consent: null,
-  rebase: null, // 새 기준점으로 삼을 회차 번호
+  rebase: null, // snapshot number to use as the new starting point
 };
 
-/** 정상인 최신 회차와 그 뒤의 손상된 회차는 삭제할 수 없다. */
+/** The latest intact snapshot and damaged snapshots after it cannot be deleted. */
 function isSnapshotDeletable(s) {
   const latest = storageState.snaps.find((other) => !other.damaged);
   return !storageState.awaiting && Boolean(latest) && s.id < latest.id;
@@ -5467,7 +5467,7 @@ function renderStorage() {
   $storageList.replaceChildren(...rows);
 }
 
-/** 용량과 회차를 다시 읽는다. `preselect` 는 삭제할 수 있을 때만 선택한다. */
+/** Reloads size and snapshots. `preselect` is selected only if it can be deleted. */
 async function loadStorage(preselect = null) {
   const request = ++storageState.request;
   const projectPath = storageState.path;
@@ -5485,7 +5485,7 @@ async function loadStorage(preselect = null) {
     ]);
     if (request !== storageState.request) return;
     Object.assign(storageState, { loaded: true, usage, snaps });
-    // 기준점으로 삼을 때는 그 이전 회차를 모두 고른다.
+    // When used as the starting point, all earlier snapshots are selected.
     if (storageState.rebase) preselect = snaps.filter((s) => s.id < storageState.rebase).map((s) => s.id);
     for (const id of [].concat(preselect ?? [])) {
       const target = snaps.find((s) => s.id === id);
@@ -5514,7 +5514,7 @@ async function openStorage(preselect = null, rebase = null) {
   $storageModal.classList.remove("hidden");
   $storageModal.setAttribute("aria-hidden", "false");
   await loadStorage(preselect);
-  // 기준점으로 삼을 때는 고를 것이 없으므로 바로 확인 화면을 보여준다.
+  // When used as the starting point there is nothing to choose, so show the review screen directly.
   if (!rebase || !storageState.loaded) return;
   if (storageState.selected.size > 0) {
     await submitStorage();
@@ -5525,12 +5525,12 @@ async function openStorage(preselect = null, rebase = null) {
   }
 }
 
-/** `snap` 이전의 회차를 모두 지워 이 회차부터 새로 시작한다. */
+/** Deletes all snapshots before `snap` so history starts fresh from it. */
 async function openRebase(snap) {
   await openStorage(null, snap.id);
 }
 
-/** 지울 회차의 설명과 메모를 JSON 파일로 저장한다. */
+/** Saves the descriptions and notes of the snapshots to delete as a JSON file. */
 async function exportSnapshotNotes(ids) {
   try {
     const saved = await invoke("export_snapshot_notes", { projectPath: storageState.path, ids });
@@ -5657,9 +5657,9 @@ async function submitStorage() {
     storageState.busy = false;
     updateStorage();
   }
-  // 보던 회차나 비교 기준으로 고른 회차가 삭제됐을 수 있다.
+  // The snapshot being viewed or chosen as comparison base may have been deleted.
   historyState.found = null;
-  // 성공했거나 상태가 달라져 거부됐으면 다시 읽고 처음부터 확인하게 한다.
+  // On success, or if rejected because the state changed, reload and review from the start.
   await Promise.all([loadStorage(), refreshProjects()]);
 }
 
@@ -5697,7 +5697,7 @@ $btnStorageBack.addEventListener("click", () => {
   updateStorage();
 });
 
-// ---- 보관소를 찾을 수 없을 때 ----
+// ---- Storage folder not found ----
 
 const $storeModal = document.getElementById("store-modal");
 const $storeTitle = document.getElementById("store-title");
@@ -5714,7 +5714,7 @@ const storeState = {
   request: 0,
   view: "choose", // "choose" | "reconnect" | "fresh"
   missing: null,
-  key: "",        // 마지막으로 확인한 상태. 달라졌을 때만 창을 다시 띄운다.
+  key: "",        // Last checked state. The dialog is shown again only when it changes.
   plan: null,
   freshPath: null,
   consent: null,
@@ -5723,7 +5723,7 @@ const storeState = {
 const isStoreMissing = (m) => Boolean(m) && (m.central_missing || m.projects.length > 0);
 const storePath = displayPath;
 
-/** 상태가 달라졌으면 true. `force` 면 이전에 닫은 창도 다시 연다. */
+/** True if the state changed. With `force`, also reopens a dialog that was closed earlier. */
 async function checkMissingStore(force = false) {
   if (storeState.busy) return false;
   const request = ++storeState.request;
@@ -5734,7 +5734,7 @@ async function checkMissingStore(force = false) {
     if (force) toast(t("보관소 확인 실패: {e}", { e }), true);
     return false;
   }
-  // 보관소를 옮기는 중이면 상태를 알 수 없다.
+  // The state is unknown while the storage folder is being moved.
   if (request !== storeState.request || storeState.busy || missing === null) return false;
   const key = isStoreMissing(missing) ? JSON.stringify(missing) : "";
   const changed = key !== storeState.key;
@@ -5862,7 +5862,7 @@ function renderStore() {
   updateStoreButtons();
 }
 
-/** 새로 시작할 보관소가 정해졌는지 확인한다. */
+/** Checks whether the storage folder to start fresh has been chosen. */
 function isFreshReady() {
   const { missing, freshPath } = storeState;
   return missing.central_missing ? freshPath !== null : Boolean(missing.central_root);
@@ -5952,7 +5952,7 @@ async function submitStore() {
   storeState.busy = false;
   if (done) closeStore();
   else updateStoreButtons();
-  // 남은 문제가 있으면 새 상태로 창을 다시 띄운다.
+  // If problems remain, show the dialog again with the new state.
   storeState.key = "";
   await refreshProjects();
   if (settingsModalState.open) await refreshSettingsView();
@@ -5967,7 +5967,7 @@ async function recheckStore() {
 
 $btnStoreLater.addEventListener("click", () => {
   if (storeState.busy) return;
-  // 설정에서 바로 연결 화면을 열었으면 돌아갈 선택 화면이 없다.
+  // If the connect screen was opened directly from settings, there is no choice screen to return to.
   if (storeState.view === "choose" || !isStoreMissing(storeState.missing)) closeStore();
   else showStore("choose");
 });
@@ -5976,7 +5976,7 @@ $btnStoreRecheck.addEventListener("click", recheckStore);
 $btnStorePick.addEventListener("click", pickStore);
 $btnStoreNext.addEventListener("click", submitStore);
 
-// ---- 보관소 백업 ----
+// ---- Storage folder backup ----
 
 const $backupDest = document.getElementById("backup-dest");
 const $backupMode = document.getElementById("backup-mode");
@@ -6077,7 +6077,7 @@ function renderBackupStatus(view) {
   $btnBackupCancel.classList.toggle("hidden", !view.running);
 }
 
-/** `fill` 이면 저장된 설정으로 입력란을 채운다. 고치는 중인 입력은 덮어쓰지 않는다. */
+/** With `fill`, fills the inputs from saved settings. Inputs being edited are not overwritten. */
 async function refreshStoreBackup(fill = false) {
   try {
     const view = await invoke("get_store_backup");
@@ -6118,7 +6118,7 @@ for (const radio of document.querySelectorAll('input[name="backup-repeat"]')) {
 }
 document.getElementById("btn-backup-save").addEventListener("click", saveStoreBackup);
 $btnBackupNow.addEventListener("click", async () => {
-  // 고친 설정이 있으면 먼저 저장한 뒤 그 설정으로 백업한다.
+  // If settings were edited, save them first and back up with them.
   if (backupState.dirty && !(await saveStoreBackup())) return;
   try {
     await invoke("run_store_backup_now");
@@ -6147,7 +6147,7 @@ listen("store-backup-changed", async (evt) => {
     if (event.ok) toast(t("보관소 백업 완료"));
     else toast(event.error ? t("보관소 백업 실패 · 설정에서 재시도할 수 있습니다 ({error})", { error: event.error }) : t("보관소 백업 실패 · 설정에서 재시도할 수 있습니다"), true);
   } else if (event.kind === "blocked" && !event.scheduled) {
-    // 일정에 따른 백업은 막히면 조용히 다시 시도한다. 직접 누른 경우만 알린다.
+    // A blocked scheduled backup retries silently. Only a manual run reports it.
     toast(t("보관소 백업을 시작하지 못했습니다: {message}", { message: event.message }), true);
   }
 });
@@ -6166,7 +6166,7 @@ async function notifyRecoveredFiles() {
 
 const mirrorWarned = new Set();
 
-/** latest 복사본을 갱신하지 못했으면 프로젝트를 열 때 한 번 알린다. */
+/** Notifies once when the project is opened if the latest copy could not be updated. */
 async function notifyMirrorWarning(path) {
   if (mirrorWarned.has(path)) return;
   try {
@@ -6178,7 +6178,7 @@ async function notifyMirrorWarning(path) {
   } catch (_) {}
 }
 
-/** 트레이에 숨어 있는 동안 실패했으면 앱을 열 때 알린다. */
+/** Notifies when the app is opened if a failure happened while hidden in the tray. */
 async function notifyBackupFailure() {
   const view = await refreshStoreBackup(true);
   const last = view && view.history[0];
@@ -6187,18 +6187,18 @@ async function notifyBackupFailure() {
   }
 }
 
-// ---- 메모 · 중요 표시 · 추천 표시 · 오른쪽 클릭 메뉴 ----
+// ---- Notes · important marks · suggestion marks · context menu ----
 
 const NOTES_FILE = ".foldersvn-notes.json";
 
-// 보고 있는 프로젝트의 메모와 중요 표시. 경로는 소문자로 비교한다(윈도우는 대소문자를 구분하지 않는다).
+// Notes and important marks of the open project. Paths compare in lowercase (Windows is case-insensitive).
 const annot = {
   path: null,
   request: 0,
-  notes: new Map(), // 경로 → [메모]
-  marks: new Set(), // 파일 "a/b.txt", 폴더 "a/b/"
-  guards: new Set(), // 복원 방지. 같은 형식
-  snapshots: {}, // 회차 번호 → 메모
+  notes: new Map(), // path → [notes]
+  marks: new Set(), // file "a/b.txt", folder "a/b/"
+  guards: new Set(), // restore protection, same format
+  snapshots: {}, // snapshot number → note
   author: "",
 };
 
@@ -6242,12 +6242,12 @@ async function loadAnnotations(force = false) {
 
 function rerenderAnnotations() {
   if (historyState.path !== annot.path) return;
-  // 회차 목록을 아직 불러오는 중이면 안내 문구를 그대로 둔다.
+  // While the snapshot list is still loading, the placeholder text stays.
   if ($historySnaps.querySelector(".snap-card")) renderSnapList();
   if (historyState.found && document.getElementById("change-groups")) renderHistoryDetail();
 }
 
-/** 상위 폴더 중 key 집합에 들어 있는 가장 가까운 폴더. 없으면 null. */
+/** Nearest ancestor folder in the key set, or null. */
 function coveringFolder(set, path) {
   const lower = String(path).toLowerCase();
   let end = lower.lastIndexOf("/");
@@ -6259,7 +6259,7 @@ function coveringFolder(set, path) {
   return null;
 }
 
-/** 중요 표시 여부. "self" 는 이 항목에 직접, "folder" 는 상위 폴더에 표시된 경우. */
+/** Important mark state: "self" if on this item, "folder" if on an ancestor folder. */
 function markState(path, isFolder) {
   if (annot.marks.has(lowerKey(path, isFolder))) return "self";
   return coveringFolder(annot.marks, path) !== null ? "folder" : null;
@@ -6269,7 +6269,7 @@ function isMarked(path, isFolder = false) {
   return markState(path, isFolder) !== null;
 }
 
-/** 폴더 안에 중요 표시된 항목이 있으면 그 경로들. */
+/** Paths of important-marked items inside the folder, if any. */
 function marksInside(folder) {
   const prefix = `${folder.toLowerCase()}/`;
   return [...annot.marks].filter((key) => key.startsWith(prefix));
@@ -6284,7 +6284,7 @@ function guardState(path, isFolder) {
   return coveringFolder(annot.guards, path) !== null ? "folder" : null;
 }
 
-// 이름만 보고 붙이는 추천 표시. 확실한 것만 넣고, 판단은 사용자가 한다.
+// Suggestion marks based only on names. Only certain cases are listed; the user decides.
 const SUGGEST_FOLDERS = {
   node_modules: [t("빌드 산출물"), t("npm 으로 다시 받을 수 있음 · 빼도 됨"), "skip"],
   bower_components: [t("외부 패키지"), t("다시 받을 수 있음 · 빼도 됨"), "skip"],
@@ -6325,7 +6325,7 @@ const SUGGEST_FILES = [
   [/\.(pem|key|pfx|p12|jks)$/i, t("인증서·키"), t("다시 받기 어려움 · 빼지 마세요"), "keep"],
 ];
 
-/** { label, detail, tone, folder } 또는 null. folder 는 추천 대상 폴더(파일이면 null). */
+/** { label, detail, tone, folder } or null. folder is the suggested folder (null for files). */
 function suggestionFor(path, isFolder) {
   const parts = String(path).split("/").filter(Boolean);
   const folderCount = isFolder ? parts.length : parts.length - 1;
@@ -6349,7 +6349,7 @@ function suggestionChip(suggestion) {
   return chip;
 }
 
-/** 줄에 붙이는 중요·메모 표시. */
+/** Important and note marks attached to a row. */
 function annotationBadges(path, isFolder) {
   const badges = [];
   const mark = markState(path, isFolder);
@@ -6374,9 +6374,9 @@ function annotationBadges(path, isFolder) {
   return badges;
 }
 
-// ---- 공용 오른쪽 클릭 메뉴 ----
+// ---- Shared context menu ----
 
-/** items: { label, onClick, disabled, title, danger } 또는 "-" (구분선). */
+/** items: { label, onClick, disabled, title, danger } or "-" (separator). */
 function openMenu(x, y, items) {
   closeCtxMenu();
   const menu = document.createElement("div");
@@ -6434,7 +6434,7 @@ function openMenu(x, y, items) {
   }, 0);
 }
 
-/** 메뉴 안의 색 한 줄. 누르면 바로 바꾼다. */
+/** A row of colors in the menu. Clicking applies immediately. */
 function colorSwatchRow(item) {
   const row = scopeElement("div", "ctx-swatch-row", "");
   row.append(scopeElement("span", "ctx-swatch-label", t("색")));
@@ -6454,7 +6454,7 @@ function colorSwatchRow(item) {
   return row;
 }
 
-// 2026-12-04: 날짜 칸은 어디를 눌러도 달력을 연다. max 가 없으면 연도 칸이 6자리까지 받아 4자리 뒤 다음 칸으로 넘어가지 않으므로 범위를 채운다.
+// 2026-12-04: Clicking anywhere in a date field opens the calendar. Without max the year field accepts 6 digits and does not advance after 4, so the range is set.
 document.addEventListener("click", (e) => {
   const input = e.target && e.target.closest ? e.target.closest('input[type="date"]') : null;
   if (!input || input.disabled || input.readOnly) return;
@@ -6463,11 +6463,11 @@ document.addEventListener("click", (e) => {
   try {
     input.showPicker();
   } catch (_) {
-    // 2026-12-04: 이미 열려 있거나 사용자 동작으로 인정되지 않으면 예외가 난다. 키보드 입력은 그대로 된다.
+    // 2026-12-04: Throws if already open or not treated as a user gesture. Keyboard input still works.
   }
 });
 
-// 브라우저 기본 메뉴(소스 보기 등) 대신 FolderSVN 메뉴만 쓴다. 글자를 입력하는 칸에서는 복사·붙여넣기 메뉴를 둔다.
+// Use only the FolderSVN menu instead of the browser default (view source etc.). Text inputs get a copy/paste menu.
 document.addEventListener("contextmenu", (e) => {
   const target = e.target;
   if (target && target.closest && target.closest("input, textarea, [contenteditable='true']")) return;
@@ -6496,7 +6496,7 @@ function fullPathOf(rel) {
 }
 
 function itemMenu(path, isFolder, extra = []) {
-  // 최초 확정 전에는 정리 화면에서만 뺄 수 있다.
+  // Before initial confirmation, items can only be dropped on the cleanup screen.
   const project = state.projects.find((p) => p.path === state.selectedPath);
   const awaiting = Boolean(project && project.awaiting_baseline);
   const mark = markState(path, isFolder);
@@ -6543,7 +6543,7 @@ function openChangeMenu(e, change) {
     extra.push(canCompare(change.path)
       ? { label: t("내용 보기"), onClick: () => openDiff(found.snapshot_id, change.path, found.base_id) }
       : { label: t("내용 보기 (비교 불가 형식)"), disabled: true });
-    // 2026-12-10: 문서·이미지는 그 회차의 파일을 바로 열 수 있다.
+    // 2026-12-10: Documents and images from that snapshot can be opened directly.
     if (canOpenFile(change.path)) {
       if (change.kind !== "deleted") extra.push({ label: t("이 회차 파일 열기 (#{id})", { id: found.snapshot_id }), onClick: () => openSnapshotFile(found.snapshot_id, change.path) });
       if (found.base_id !== null && change.kind !== "created") extra.push({ label: t("변경 전 파일 열기 (#{id})", { id: found.base_id }), onClick: () => openSnapshotFile(found.base_id, change.path) });
@@ -6615,7 +6615,7 @@ async function toggleItemGuard(path, isFolder, on) {
   await loadAnnotations(true);
 }
 
-/** 중요 표시된 항목이 영향을 받으면 한 번 더 묻는다. 진행하면 true. */
+/** Asks once more if important-marked items are affected. True to proceed. */
 function confirmMarked(action, paths) {
   if (paths.length === 0) return true;
   const shown = paths.slice(0, 10).map((p) => `  ${p}`).join("\n");
@@ -6640,7 +6640,7 @@ async function excludeFromBackup(path, isFolder) {
   }
 }
 
-// ---- 메모 창 ----
+// ---- Note dialog ----
 
 const $noteModal = document.getElementById("note-modal");
 const $noteTitle = document.getElementById("note-title");
@@ -6745,7 +6745,7 @@ async function saveNote(text) {
         shared: $noteShared.checked,
         text,
       });
-      // 공유 메모가 다른 쪽에도 남아 있으면 함께 지운다.
+      // If a shared note also remains on the other side, delete it too.
       if (!text.trim()) {
         for (const note of notesOf(target.path, target.isFolder)) {
           if (note.shared !== $noteShared.checked) {
@@ -6788,7 +6788,7 @@ $noteText.addEventListener("keydown", (e) => {
   }
 });
 
-// ---- 앱 잠금 ----
+// ---- App lock ----
 
 const $lockScreen = document.getElementById("lock-screen");
 const $lockTitle = document.getElementById("lock-title");
@@ -6832,7 +6832,7 @@ async function refreshLockStatus() {
     else hideLockScreen();
     return status;
   } catch (e) {
-    // 잠금 설정을 읽지 못하면 잠근 채로 원인을 알린다.
+    // If the lock settings cannot be read, stay locked and report the cause.
     $lockScreen.classList.remove("hidden");
     lockState.locked = true;
     $lockTitle.textContent = t("잠금 설정을 읽지 못했습니다");
@@ -6858,7 +6858,7 @@ $lockPin.addEventListener("input", async () => {
   }
 });
 
-// 잠긴 동안에는 잠금 화면 밖의 키 입력을 막는다.
+// While locked, block key input outside the lock screen.
 window.addEventListener("keydown", (e) => {
   if (lockState.locked && e.target !== $lockPin) {
     e.preventDefault();
@@ -6878,7 +6878,7 @@ setInterval(() => {
 
 listen("app-locked", () => refreshLockStatus());
 
-// 설정 화면의 잠금 항목
+// Lock options on the settings screen
 const $lockEnabled = document.getElementById("lock-enabled");
 const $lockIdle = document.getElementById("lock-idle");
 const $lockCurrent = document.getElementById("lock-current");
@@ -6947,7 +6947,7 @@ $btnLockNow.addEventListener("click", () => {
   invoke("lock_app").catch((e) => toast(String(e), true));
 });
 
-// ---- 켤 때 확인 ----
+// ---- Startup check ----
 
 const $startupModal = document.getElementById("startup-modal");
 const $startupMode = document.getElementById("startup-mode");
@@ -6955,7 +6955,7 @@ const startupState = { open: false };
 
 let startupScanDone = false;
 
-// 켤 때 확인이 끝난 뒤에 센다. 같은 파일을 두 번 읽지 않기 위해서다.
+// Counted after the startup check finishes, so the same files are not read twice.
 listen("startup-scan-finished", (evt) => {
   startupScanDone = true;
   const blocked = evt && evt.payload && evt.payload.blocked;
@@ -6975,7 +6975,7 @@ async function askStartupCheck() {
   }
   startupMode = view.mode;
   if (!view.asking) {
-    // "확인하지 않기"로 정해 두었으면 켤 때 세지 않는다. 직접 확인한 프로젝트만 센다.
+    // If set to "don't check", nothing is counted at startup. Only projects checked manually are counted.
     if (view.mode === "skip") return;
     if (!view.scanning || startupScanDone) allowPendingCounts();
     return;
@@ -6996,7 +6996,7 @@ async function chooseStartupCheck(mode) {
   try {
     await invoke("run_startup_check", { mode, remember });
     toast(mode === "skip" ? t("이번에는 확인하지 않습니다. 실시간 감시는 계속합니다") : t("백그라운드에서 확인합니다"));
-    // 세기는 켤 때 확인이 끝났다는 알림을 받은 뒤 시작한다.
+    // Counting starts after the notification that the startup check finished.
     startupMode = mode;
   } catch (e) {
     toast(t("확인 시작 실패: {e}", { e }), true);
@@ -7030,7 +7030,7 @@ $startupMode.addEventListener("change", async () => {
   }
 });
 
-// ---- 프로젝트 색 ----
+// ---- Project colors ----
 
 const projectColors = new Map();
 const DEFAULT_PROJECT_COLOR = "#8a97a8";
@@ -7040,7 +7040,7 @@ const COLOR_CHOICES = [
   ["#2f9e5b", t("초록")], ["#d14343", t("빨강")],
 ];
 
-/** 색을 바꾸고, 전과 달라졌으면 true. */
+/** Changes the color; true if it differs from before. */
 function setProjectColors(colors) {
   const before = JSON.stringify([...projectColors]);
   projectColors.clear();
@@ -7059,7 +7059,7 @@ function projectDot(path) {
   return dot;
 }
 
-/** 홈 달력 칸: 그날 회차를 남긴 프로젝트마다 색 점과 회차 수. */
+/** Home calendar cell: a color dot and snapshot count for each project that saved snapshots that day. */
 function projectDayDots(projects) {
   const MAX = 4;
   const sorted = [...projects].sort((a, b) => b.snapshot_count - a.snapshot_count);
@@ -7076,7 +7076,7 @@ function projectDayDots(projects) {
   return box;
 }
 
-/** 윈도우 색 선택 창으로 고른다. */
+/** Picks with the Windows color dialog. */
 function pickProjectColor(project) {
   const input = document.createElement("input");
   input.type = "color";
@@ -7086,7 +7086,7 @@ function pickProjectColor(project) {
     input.remove();
     if (/^#[0-9a-f]{6}$/i.test(input.value)) changeProjectColor(project, input.value.toLowerCase());
   });
-  // 고르지 않고 닫으면 change 가 오지 않으므로 창이 다시 활성화될 때 치운다.
+  // Closing without picking sends no change, so clean up when the window is activated again.
   window.addEventListener("focus", () => setTimeout(() => input.remove(), 1000), { once: true });
   document.body.append(input);
   input.click();
@@ -7097,7 +7097,7 @@ async function changeProjectColor(project, color) {
     await invoke("set_project_color", { projectPath: project.path, color });
     projectColors.set(project.path, color);
     renderProjectList();
-    // 홈 달력과 프로젝트 달력, 날짜 상세를 같은 색으로 다시 그린다.
+    // Redraw the home calendar, project calendar and day details with the same colors.
     await loadCalendar();
     if (calState.selectedDate) renderDayDetail(calState.selectedDate);
     if (state.view === "project" && state.selectedPath === project.path) await selectProject(project.path);
@@ -7106,7 +7106,7 @@ async function changeProjectColor(project, color) {
   }
 }
 
-// ---- 화면 언어 ----
+// ---- UI language ----
 
 const $settingsLanguage = document.getElementById("settings-language");
 $settingsLanguage.value = I18N.lang;
@@ -7122,7 +7122,7 @@ $settingsLanguage.addEventListener("change", async () => {
   }
 });
 
-// 2026-12-08: 프로그램에 저장된 언어가 화면과 다르면 맞춘 뒤 다시 불러온다.
+// 2026-12-08: If the language saved in the program differs from the UI, switch to it and reload.
 async function syncLanguage() {
   try {
     const code = await invoke("get_language");
@@ -7132,12 +7132,12 @@ async function syncLanguage() {
       return false;
     }
   } catch (_) {
-    // 2026-12-08: 확인하지 못하면 지금 언어로 계속한다.
+    // 2026-12-08: If it cannot be checked, continue with the current language.
   }
   return true;
 }
 
-// ---- 초기 부팅 ----
+// ---- Initial boot ----
 
 (async () => {
   if (!(await syncLanguage())) return;
@@ -7151,12 +7151,12 @@ async function syncLanguage() {
   await notifyBackupFailure();
 })();
 
-// ---- 2026-12-10: 다시 등록할 때 예전 이력 이어가기 ----
+// ---- 2026-12-10: Continue the old history when re-registering ----
 
 const $historyModal = document.getElementById("history-modal");
 const prevHistoryState = { open: false, resolve: null };
 
-/** 이어갈 이력의 id, 새로 시작이면 null, 취소면 undefined 를 돌려준다. */
+/** Returns the id of the history to continue, null to start fresh, or undefined if cancelled. */
 function askPreviousHistory(found) {
   document.getElementById("history-summary").textContent = found.length === 1
     ? t("이 폴더는 전에 등록했던 백업 이력이 보관소에 남아 있습니다. 이어갈까요?")

@@ -1,7 +1,7 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 등록 해제할 때 백업 데이터까지 지우는 기능. 임시 폴더만 사용한다.
+//! Deleting backup data on unregistration. Uses only temporary folders.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ fn central_project(w: &Workdir, name: &str, central: &Path) -> (PathBuf, String)
     (root, id)
 }
 
-/// 보관소의 프로젝트 폴더와 연결 파일만 지우고, 원본과 다른 프로젝트는 그대로 둔다.
+/// Deletes only the project folder in storage and the link file; originals and other projects are untouched.
 #[test]
 fn removes_only_this_projects_storage() {
     let w = Workdir::new("central");
@@ -71,11 +71,11 @@ fn removes_only_this_projects_storage() {
     assert!(Repo::open(&other).is_ok());
     let left: Vec<String> = scan_central_projects(&central).unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(left, vec![other_id]);
-    // 다시 등록하면 새로 시작할 수 있다.
+    // Registering again starts fresh.
     assert!(Repo::init(&root).is_ok());
 }
 
-/// 프로젝트 안에 백업 데이터가 있는 방식은 `.foldersvn` 만 지운다.
+/// For projects with backup data inside the project, only `.foldersvn` is deleted.
 #[test]
 fn removes_legacy_storage_inside_project() {
     let w = Workdir::new("legacy");
@@ -89,7 +89,7 @@ fn removes_legacy_storage_inside_project() {
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "x");
 }
 
-/// 연결 파일이 설정된 보관소가 아닌 곳을 가리키거나 번호가 이상하면 지우지 않는다.
+/// Nothing is deleted if the link file points outside the configured storage folder or has an invalid number.
 #[test]
 fn refuses_tampered_or_foreign_links() {
     let w = Workdir::new("tamper");
@@ -112,7 +112,7 @@ fn refuses_tampered_or_foreign_links() {
     assert!(project_dir(&central, &id).exists());
 }
 
-/// 연결 파일째 복사한 다른 등록 프로젝트가 같은 데이터를 쓰면 지우지 않는다.
+/// Nothing is deleted if another registered project, copied with its link file, uses the same data.
 #[test]
 fn refuses_when_another_project_shares_storage() {
     let w = Workdir::new("shared");
@@ -126,7 +126,7 @@ fn refuses_when_another_project_shares_storage() {
     assert!(project_dir(&central, &id).exists());
 }
 
-/// 확인한 뒤 연결이 바뀌면 지우지 않는다.
+/// Nothing is deleted if the link changes after the check.
 #[test]
 fn refuses_when_link_changed_after_plan() {
     let w = Workdir::new("changed");
@@ -140,7 +140,7 @@ fn refuses_when_link_changed_after_plan() {
     assert!(project_dir(&central, &id).exists() && project_dir(&central, &other_id).exists());
 }
 
-/// 열려 있는 파일이 있으면 아무것도 지우지 않는다.
+/// Nothing is deleted if any file is open.
 #[cfg(windows)]
 #[test]
 fn open_file_blocks_without_partial_delete() {

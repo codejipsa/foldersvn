@@ -1,8 +1,8 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 보관소가 없어졌거나 옮겨졌을 때의 테스트. 전역 설정과 레지스트리는 건드리지 않고
-//! 임시 폴더만 사용한다.
+//! Tests for a storage folder that is missing or has moved. Global settings and the registry are not touched;
+//! only temporary folders are used.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// `a.txt` 를 바꿔 가며 `count` 개의 회차를 만든다.
+/// Creates `count` snapshots, changing `a.txt` each time.
 fn project(path: &Path, central: &Path, count: u64) -> Repo {
     fs::write(path.join("same.txt"), path.to_string_lossy().as_bytes()).unwrap();
     let repo = Repo::init_central(path, central, "p").unwrap();
@@ -77,7 +77,7 @@ fn assert_complete(repo: &Repo, id: u64) {
     assert!(plan.damaged.is_empty(), "#{id}: {:?}", plan.damaged);
 }
 
-/// 열려 있던 저장소가 옮겨진 뒤에는 어떤 작업도 예전 위치에 폴더를 만들지 않는다.
+/// After an open storage folder is moved, no operation creates a folder at the old location.
 #[test]
 fn moved_store_is_never_recreated() {
     let w = Workdir::new("recreate");
@@ -112,13 +112,13 @@ fn moved_store_is_never_recreated() {
     assert!(!old.exists());
     assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "v3");
 
-    // 원래 위치로 되돌리면 같은 저장소로 계속한다.
+    // Moving it back to the original location continues with the same storage folder.
     fs::rename(&new, &old).unwrap();
     assert_eq!(repo.create_auto_snapshot("s").unwrap(), Some(3));
     assert_complete(&repo, 3);
 }
 
-/// 저장소의 일부만 남아 있어도 첫 회차부터 다시 시작하지 않는다.
+/// If only part of the storage folder remains, numbering does not restart from the first snapshot.
 #[test]
 fn partial_store_is_an_error() {
     for part in ["config.json", "snapshots", "objects"] {
@@ -153,7 +153,7 @@ fn watcher_reports_failure_and_resumes_when_store_returns() {
     });
     std::thread::sleep(Duration::from_millis(500));
 
-    // 먼저 한 번 저장해 감시 스레드의 해시 캐시를 채운다.
+    // Save once first to fill the watcher thread's hash cache.
     fs::write(path.join("a.txt"), "v2").unwrap();
     assert_eq!(events.recv_timeout(Duration::from_secs(10)).unwrap(), WatchEvent::Saved(2));
     fs::rename(&old, &away).unwrap();
@@ -175,7 +175,7 @@ fn watcher_reports_failure_and_resumes_when_store_returns() {
     assert_complete(&repo, 3);
 }
 
-/// 같은 위치의 저장소가 이전 사본으로 바뀌어도, 새 회차에 필요한 데이터를 빠뜨리지 않는다.
+/// Even if the storage folder at the same location is replaced by an older copy, new snapshots miss no data.
 #[test]
 fn replaced_store_gets_all_data_for_new_snapshot() {
     let w = Workdir::new("replaced");
@@ -213,7 +213,7 @@ fn reconnect_continues_existing_history() {
     assert_eq!(missing_projects(&registered), [a.clone(), gone.clone()]);
 
     let plan = plan_reconnect(&new, &registered).unwrap();
-    // 등록하지 않은 b 도 링크가 남아 있으므로 함께 연결하고, 연결된 other 는 건드리지 않는다.
+    // Unregistered b still has its link, so it is relinked too; the connected other is not touched.
     let found: Vec<_> = plan.projects.iter().map(|p| (&p.project, p.snapshots)).collect();
     assert_eq!(found, [(&a, 3), (&b, 1)]);
     assert_eq!(plan.projects[0].latest.as_ref().unwrap().0, 3);
@@ -248,7 +248,7 @@ fn failed_reconnect_restores_links() {
     assert!(failed.is_err());
     assert_eq!([link(&a).central_root, link(&b).central_root], before);
 
-    // 확인한 뒤 보관소가 달라지면 연결하지 않는다.
+    // If the storage folder changes after the check, do not relink.
     let storage = project_dir(&new, &link(&a).project_id).join("snapshots");
     for name in ["00000001.json", "00000001.json.bak"] {
         fs::write(storage.join(name), "damaged").unwrap();
@@ -276,7 +276,7 @@ fn incomplete_copy_needs_consent_and_is_repaired_by_next_snapshot() {
     assert_eq!(missing_projects(&registered), registered);
     execute_reconnect(&plan, &registered, true, || Ok(())).unwrap();
 
-    // 연결한 뒤에는 저장소를 새로 열어 모든 파일을 읽으므로, 원본이 있는 데이터는 다시 저장된다.
+    // After relinking, the storage folder is reopened and all files are read, so data with an original is saved again.
     let repo = Repo::open(&path).unwrap();
     assert_eq!(repo.create_auto_snapshot("s").unwrap(), None);
     assert!(blob.exists());
@@ -306,7 +306,7 @@ fn wrong_folders_are_not_connected() {
         assert!(plan_reconnect(&root, &registered).is_err(), "{root:?}");
     }
 
-    // ID 폴더만 있고 내용이 다른 프로젝트의 것이면 연결하지 않는다.
+    // Do not relink if only the ID folder exists and its content belongs to another project.
     let id = link(&path).project_id;
     copy_dir(
         &project_dir(&unrelated, &link(&stranger).project_id),
@@ -315,7 +315,7 @@ fn wrong_folders_are_not_connected() {
     assert!(plan_reconnect(&unrelated, &registered).unwrap().projects.is_empty());
     assert_eq!(link(&path).central_root, before);
 
-    // 연결할 프로젝트가 없으면 보관소 위치만 바꿀 수 있다.
+    // With no project to relink, only the storage location can be changed.
     let plan = plan_reconnect(&new, &[]).unwrap();
     assert!(is_central_root(&new) && plan.is_central_root);
 }

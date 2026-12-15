@@ -1,12 +1,12 @@
 // Copyright 2026 코드집사 (codejipsa)
 // https://github.com/codejipsa/foldersvn
 // SPDX-License-Identifier: Apache-2.0
-//! 2026-12-03: 등록된 원본 폴더를 다른 위치로 옮긴다(잘라내기). 백업 데이터와 회차는 그대로 이어진다.
+//! 2026-12-03: Moves a registered original folder to another location (cut). Backup data and snapshots carry over.
 //!
-//! 같은 볼륨이면 이름만 바꾼다. 다른 볼륨이면 원본을 옆 이름(`{이름}.foldersvn-moving`)으로 바꿔
-//! 잠근 뒤 새 위치에 복사하고 파일마다 내용을 비교한다. 등록 목록을 바꾼(`commit`) 뒤에만 옛 폴더를
-//! 지운다. 진행 상황은 기록 파일에 남겨, 중간에 꺼지면 [`recover`] 가 원래 위치로 되돌리거나
-//! 남은 옛 폴더를 정리한다.
+//! On the same volume it is only renamed. On another volume the original is renamed to a sibling (`{name}.foldersvn-moving`)
+//! to lock it, copied to the new location and compared file by file. The old folder is deleted only after the registry is
+//! updated (`commit`). Progress is kept in a record file so that after a crash [`recover`] either moves it back to the
+//! original location or cleans up the remaining old folder.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -19,32 +19,32 @@ use crate::progress::{self, Amount, Phase};
 use crate::relocate::{FREE_SPACE_MARGIN, PER_FILE_SLACK, copy_verified_via, free_bytes, measure, volume_of};
 use crate::repo::Repo;
 
-/// 2026-12-03: 다른 볼륨으로 옮기는 동안 원본 폴더에 붙이는 이름 끝.
+/// 2026-12-03: Suffix appended to the original folder name while moving to another volume.
 pub const HOLD_SUFFIX: &str = ".foldersvn-moving";
 
-/// 2026-12-03: 윈도우 ERROR_NOT_SAME_DEVICE. 폴더에 연결된 볼륨처럼 드라이브 문자로 구분하지 못한 경우.
+/// 2026-12-03: Windows ERROR_NOT_SAME_DEVICE. For cases drive letters cannot tell apart, such as a volume mounted in a folder.
 const ERROR_NOT_SAME_DEVICE: i32 = 17;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SourceMovePlan {
     pub src: PathBuf,
     pub dest: PathBuf,
-    /// 2026-12-03: 다른 볼륨이라 복사 후 옛 폴더를 지운다.
+    /// 2026-12-03: Different volume, so the old folder is deleted after copying.
     pub copy: bool,
     pub files: u64,
     pub bytes: u64,
-    /// 2026-12-03: 복사에 필요한 여유 공간. 이름만 바꾸면 0.
+    /// 2026-12-03: Free space needed for copying. 0 for a rename only.
     pub required_bytes: u64,
     pub free_bytes: Option<u64>,
 }
 
 #[derive(Debug, Default)]
 pub struct SourceMoveOutcome {
-    /// 2026-12-03: 복사는 끝났지만 지우지 못한 옛 폴더. 연결 파일은 먼저 지운다.
+    /// 2026-12-03: Old folder that was copied but could not be deleted. Its link file is deleted first.
     pub leftover: Option<PathBuf>,
 }
 
-/// 2026-12-03: 중단 복구용 기록. `commit` 여부는 등록 목록에 `dest` 가 있는지로 판단한다.
+/// 2026-12-03: Record for crash recovery. Whether `commit` happened is decided by whether `dest` is in the registry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Journal {
     src: PathBuf,
@@ -53,7 +53,7 @@ struct Journal {
     partial: Option<PathBuf>,
 }
 
-/// 2026-12-03: 옮길 수 있는지 확인하고 옮길 위치를 정한다. 새 위치는 `dest_parent` 아래 같은 폴더 이름이다.
+/// 2026-12-03: Checks whether the move is possible and decides the destination: the same folder name under `dest_parent`.
 pub fn plan(
     src: &Path,
     dest_parent: &Path,
@@ -130,8 +130,8 @@ fn fill_copy_size(plan: &mut SourceMovePlan, parent: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 2026-12-03: 계획대로 옮긴다. `commit` 은 등록 목록을 새 위치로 바꾸며, 실패하면 원래 위치로 되돌린다.
-/// `force_copy` 는 볼륨이 하나뿐인 환경에서 복사 경로를 검증하기 위한 옵션이다.
+/// 2026-12-03: Moves according to the plan. `commit` switches the registry to the new location; on failure it moves back.
+/// `force_copy` is an option to exercise the copy path on systems with only one volume.
 pub fn execute(
     plan: &SourceMovePlan,
     journal_path: &Path,
@@ -205,7 +205,7 @@ fn copy_move(
         &Journal { src: plan.src.clone(), dest: plan.dest.clone(), hold: Some(hold.clone()), partial: Some(partial.clone()) },
     )?;
 
-    // 2026-12-03: 이름을 먼저 바꿔 열린 파일이 있으면 아무것도 복사하기 전에 멈추고, 복사 중 원본이 바뀌지 않게 한다.
+    // 2026-12-03: Renaming first stops before copying anything if a file is open, and keeps the original from changing during the copy.
     if let Err(e) = fs::rename(&plan.src, &hold) {
         clear_journal(journal_path);
         return Err(in_use(e));
@@ -236,7 +236,7 @@ fn copy_move(
     }
     if let Err(e) = commit(&plan.dest) {
         if let Err(remove) = remove_tree(&plan.dest, None) {
-            // 2026-12-03: 남은 복사본이 같은 백업 데이터를 가리키지 않게 연결 파일만이라도 지운다.
+            // 2026-12-03: At least the link file is deleted so the leftover copy does not point at the same backup data.
             let _ = fs::remove_file(ProjectLink::path_in(&plan.dest));
             return Err(restore(e).context(crate::tr!(
                 "새 위치의 복사본을 다 지우지 못했습니다. 확인한 뒤 지우세요: {} ({remove:#})", "Could not delete the whole copy at the new location. Check it and delete it: {} ({remove:#})",
@@ -255,7 +255,7 @@ fn copy_move(
     Ok(outcome)
 }
 
-/// 2026-12-03: 복사를 마친 옛 폴더를 지운다. 같은 백업 데이터를 가리키지 않도록 연결 파일부터 지운다.
+/// 2026-12-03: Deletes the old folder after copying. The link file goes first so it does not point at the same backup data.
 fn remove_old(hold: &Path, total_files: u64) -> Result<()> {
     let link = ProjectLink::path_in(hold);
     if fs::symlink_metadata(&link).is_ok() {
@@ -264,8 +264,8 @@ fn remove_old(hold: &Path, total_files: u64) -> Result<()> {
     remove_tree(hold, Some(total_files))
 }
 
-/// 2026-12-03: 폴더를 아래쪽부터 지운다. 윈도우는 읽기 전용 파일(.git 객체 등)을 지우지 못하므로 속성을 풀고 다시 지운다.
-/// `report` 가 있으면 파일마다 진행 상황을 알린다.
+/// 2026-12-03: Deletes a folder bottom-up. Windows cannot delete read-only files (.git objects etc.), so the attribute is cleared and the delete retried.
+/// If `report` is given, progress is reported per file.
 fn remove_tree(root: &Path, report: Option<u64>) -> Result<()> {
     let mut amount = Amount { total_files: report.unwrap_or(0), ..Default::default() };
     if report.is_some() {
@@ -296,8 +296,8 @@ fn remove_tree(root: &Path, report: Option<u64>) -> Result<()> {
     Ok(())
 }
 
-/// 2026-12-03: 이관 기록이 남아 있으면 마무리한다. 등록 목록에 새 위치가 있으면 옛 폴더를 지우고,
-/// 없으면 원본을 원래 이름으로 되돌린 뒤 복사본을 지운다. 처리한 내용을 돌려준다.
+/// 2026-12-03: Finishes a move if its record remains. If the registry has the new location, deletes the old folder;
+/// otherwise renames the original back and deletes the copy. Returns what was done.
 pub fn recover(journal_path: &Path, is_registered: impl Fn(&Path) -> bool) -> Result<Option<String>> {
     let Some(journal) = durable::load_json_with_backup::<Journal>(journal_path, crate::lang::pick("원본소스 이관 기록", "move source folder record"))? else {
         return Ok(None);
@@ -331,7 +331,7 @@ pub fn recover(journal_path: &Path, is_registered: impl Fn(&Path) -> bool) -> Re
                 {
                     remove_tree(partial, None)?;
                 }
-                // 2026-12-03: 원본이 제자리에 있을 때만 복사본을 지운다. 복사본은 이관 전에는 없던 폴더다.
+                // 2026-12-03: The copy is deleted only if the original is back in place. The copy is a folder that did not exist before the move.
                 if exists(&journal.src) && exists(&journal.dest) {
                     remove_tree(&journal.dest, None)?;
                 }
